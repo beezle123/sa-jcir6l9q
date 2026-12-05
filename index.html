@@ -3222,7 +3222,7 @@ const STONE = [
   [/red_sandstone/,0xb5601f],[/sandstone/,0xdbcf9a],[/^sand$/,0xe0d6a2],[/gravel/,0x83807e],[/snow/,0xf8fcfc],[/ice/,0xa8c8f0],
   [/glass/,0xc7e6ee],[/water/,0x3a63d6],[/campfire/,0x5a3a20],[/furnace|smoker|blast_furnace/,0x727272],[/chest|barrel/,0x9a6a2a],
   [/crafting_table/,0x9a6a3a],[/(^|_)bed$/,0xb03a32],[/scaffolding/,0xd9c27a],[/copper/,0x4fa88a],[/obsidian/,0x15101f],[/iron/,0xd8d8d8],
-  [/gold/,0xf5d442],[/diamond/,0x5ee0d0],[/coal/,0x2a2a2a],[/netherrack/,0x6f3535],[/bookshelf/,0x8a6a3a],[/hay/,0xc9a52a],[/pumpkin/,0xd88a1a],[/lava/,0xe8641a]
+  [/gold|^bell$/,0xf5d442],[/diamond/,0x5ee0d0],[/coal/,0x2a2a2a],[/netherrack/,0x6f3535],[/bookshelf/,0x8a6a3a],[/hay/,0xc9a52a],[/pumpkin/,0xd88a1a],[/lava/,0xe8641a]
 ];
 function hashStr(s){ let h = 2166136261; for(let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h,16777619); } return h>>>0; }
 function blockColor(n){
@@ -3242,9 +3242,8 @@ function plantColor(n){ return /dry/.test(n)?0xb8a05a : /roots/.test(n)?0x8a6a4a
 /* --- block shapes (units of 1/16) --- */
 const BOX_PROPS = [
   // height / inset shapes matching vanilla Minecraft (same visual bounds Eaglercraft uses)
-  [/campfire/,[0,0,0,16,7,16]],
   [/shulker/,[0,0,0,16,16,16]],
-  [/shelf/,[0,6,8,16,10,16]],
+  [/(^|_)shelf$/,[0,6,8,16,10,16]],          // not bookshelf / chiseled_bookshelf
   [/hanging_sign/,[1,5,7,15,16,9]],
   [/copper_golem/,[3,0,3,13,13,13]],
   [/carpet|moss_carpet|snow$|rail$/,[0,0,0,16,1,16]],
@@ -3256,21 +3255,20 @@ const BOX_PROPS = [
   [/repeater|comparator/,[0,0,0,16,2,16]],
   [/cactus/,[1,0,1,15,16,15]],
   [/(^|_)cake$/,[1,0,1,15,8,15]],
-  [/anvil/,[2,0,2,14,16,14]],
   [/end_rod|lightning_rod/,[6,0,6,10,16,10]],
   [/sea_pickle/,[4,0,4,12,6,12]],
   [/pointed_dripstone/,[4,0,4,12,16,12]],
   [/amethyst_cluster|_bud$/,[3,0,3,13,12,13]],
   [/(^|_)skull$|_head$/,[4,0,4,12,8,12]],
   [/farmland|dirt_path|grass_path/,[0,0,0,16,15,16]],
-  [/soul_sand|honey_block|mud(?!dy)/,[0,0,0,16,15,16]],
-  [/lectern/,[0,0,0,16,12,16]],
+  [/^honey_block$/,[1,0,1,15,15,15]],
+  [/^lily_pad$/,[0,0,0,16,0.25,16]],
+  [/^glow_lichen$|^sculk_vein$/,[0,0,0,16,0.25,16]],
+  [/^spore_blossom$/,[2,15,2,14,16,14]],
+  [/^vines?$/,[0,0,15.2,16,16,16]],
   [/composter/,[0,0,0,16,16,16]],
   [/scaffolding/,[0,0,0,16,16,16]],
-  [/hopper/,[0,10,0,16,16,16]],
-  [/grindstone/,[2,0,2,14,16,14]],
   [/stonecutter/,[0,0,0,16,9,16]],
-  [/bell/,[0,0,0,16,16,16]],
   [/conduit/,[5,5,5,11,11,11]],
   [/end_portal_frame/,[0,0,0,16,13,16]],
   [/dragon_egg/,[1,0,1,15,16,15]],
@@ -3278,15 +3276,103 @@ const BOX_PROPS = [
   [/sniffer_egg/,[1,0,1,15,16,15]],
   [/pitcher_crop/,[5,0,5,11,16,11]],
   [/bamboo$/,[6,0,6,10,16,10]],
-  [/^snow$/,[0,0,0,16,2,16]],
-  [/lever/,[4,0,4,12,10,12]],
-  [/brewing_stand/,[1,0,1,15,14,15]],
-  [/cauldron/,[0,0,0,16,16,16]],
-  [/piston|sticky_piston/,[0,0,0,16,16,16]],
-  [/observer/,[0,0,0,16,16,16]]
+  [/^snow$/,[0,0,0,16,2,16]]
+];
+// Non-cube blocks built from several boxes (units of 1/16), close to the vanilla models.
+const MULTI_PROPS = [
+  [/^hopper$/, [[0,10,0,16,16,16],[4,4,4,12,10,12],[6,0,6,10,4,10]]],
+  [/(^|_)anvil$/, [[2,0,2,14,4,14],[4,4,3,12,5,13],[6,5,4,10,10,12],[3,10,0,13,16,16]]],
+  [/^bell$/, [[5,6,5,11,13,11],[4,4,4,12,6,12],[2,13,7,14,15,9],[0,0,6,2,16,10],[14,0,6,16,16,10]]],
+  [/^brewing_stand$/, [[7,0,7,9,14,9],[9,0,5,15,2,11],[2,0,1,8,2,7],[2,0,9,8,2,15]]],
+  [/^lever$/, [[5,0,4,11,3,12],[7,3,7,9,11,9]]],
+  [/^cauldron$/, [[0,3,0,16,16,2],[0,3,14,16,16,16],[0,3,2,2,16,14],[14,3,2,16,16,14],[2,3,2,14,4,14],
+                  [0,0,0,4,3,2],[0,0,2,2,3,4],[12,0,0,16,3,2],[14,0,2,16,3,4],[0,0,14,4,3,16],[0,0,12,2,3,14],[12,0,14,16,3,16],[14,0,12,16,3,14]]],
+  [/(^|_)campfire$/, [[1,0,0,5,4,16],[11,0,0,15,4,16],[0,3,1,16,7,5],[0,3,11,16,7,15],[5,0,0,11,1,16]]],
+  [/^grindstone$/, [[4,4,2,12,16,14],[2,0,6,4,13,10],[12,0,6,14,13,10]]],
+  [/^lectern$/, [[0,0,0,16,2,16],[4,2,4,12,13,12],[0,13,0,16,16,16]]],
+  [/^tripwire_hook$/, [[6,1,14,10,9,16],[7,9,10,9,11,16]]]
 ];
 const SKIP = /^(air|cave_air|void_air|structure_void|structure_block|barrier|light_block|jigsaw|allow|deny|border_block)$/;
-const CROSS = /(^|_)(grass|fern|bush|roots|sapling|flower|flowers|mushroom|vine|vines|wildflowers|dandelion|poppy|tulip|allium|orchid|cornflower|lily|rose|peony|lilac|sprouts|wheat|carrots|potatoes|beetroot|cane|seagrass|kelp|fungus|leaf_litter|torchflower|pitcher_plant)(s)?($|_)/;
+const CROSS = /(^|_)(grass|fern|bush|roots|sapling|flower|flowers|sunflower|mushroom|wildflowers|dandelion|poppy|tulip|allium|orchid|bluet|daisy|cornflower|lily|rose|peony|lilac|sprouts|wheat|carrots|potatoes|beetroot|beetroots|cane|seagrass|kelp|fungus|leaf_litter|torchflower|pitcher_plant|propagule|wart)(s)?($|_)/;
+// Cross-named blocks that are really full blocks.
+const NOT_CROSS = /^(muddy_)?mangrove_roots$|_stem$|_wart_block$|^lily_pad$/;
+
+// Which side a block's front faces, as a FACES cull index: 0 east (+X), 1 west, 4 south (+Z), 5 north.
+function facingCull(st){
+  const names = {east:0, west:1, south:4, north:5};
+  const c = st.cardinal_direction ?? st.facing;
+  if(typeof c==='string' && c in names) return names[c];
+  if(st.facing_direction!==undefined){ const r = {2:5,3:4,4:1,5:0}[st.facing_direction|0]; if(r!==undefined) return r; }
+  if(st.direction!==undefined) return [4,1,5,0][(st.direction|0)&3];   // Bedrock direction: 0 south, 1 west, 2 north, 3 east
+  return 4;
+}
+// Chests: build mode used to write facing_direction 0..3 (north, south, west, east); Bedrock uses 2..5.
+function chestFacingCull(st){
+  const c = st.cardinal_direction ?? st.facing;
+  if(typeof c==='string') return facingCull(st);
+  if(st.facing_direction!==undefined) return [5,4,1,0,1,0][st.facing_direction|0] ?? 4;
+  return 4;
+}
+
+/* --- entity models (chest, bed): boxes with per-face UVs on a 64×64 entity texture ---
+   Each face is [u0,v0,u1,v1] in texture pixels (corners TL,TR,BR,BL as seen from outside,
+   top edge up; top faces are seen from above with north up), or an explicit list of four
+   [u,v] corners in that order. Models are built facing south (+Z): chest latch / bed head at +Z. */
+const _rect = (u0,v0,u1,v1)=>[[u0,v0],[u1,v0],[u1,v1],[u0,v1]];
+const _leg = (u,v,box)=>({box, uv:{up:_rect(u+3,v,u+6,v+3), down:_rect(u+6,v,u+9,v+3),
+  west:_rect(u,v+3,u+3,v+6), north:_rect(u+3,v+3,u+6,v+6), east:_rect(u+6,v+3,u+9,v+6), south:_rect(u+9,v+3,u+12,v+6)}});
+const _mattress = (o, end)=>({box:[0,3,0,16,9,16], uv:{
+  up:    [[6,22+o],[22,22+o],[22,6+o],[6,6+o]],                 // pillow / blanket end of the image points to the head (+Z)
+  down:  _rect(28,6+o,44,22+o),
+  west:  [[6,22+o],[6,6+o],[0,6+o],[0,22+o]],                   // side strips: the edge next to the top image is the top
+  east:  [[22,6+o],[22,22+o],[28,22+o],[28,6+o]],
+  ...end
+}});
+const ENTITY_MODELS = {
+  chest: [
+    {box:[1,0,1,15,9,15], uv:{down:_rect(14,19,28,33),                   // base; its top row sits under the lid
+      south:_rect(14,34,28,43), north:_rect(42,34,56,43), west:_rect(0,34,14,43), east:_rect(28,34,42,43)}},
+    {box:[1,9,1,15,14,15], uv:{up:_rect(28,0,42,14),                     // lid
+      south:_rect(14,14,28,19), north:_rect(42,14,56,19), west:_rect(0,14,14,19), east:_rect(28,14,42,19)}},
+    {box:[7,7,15,9,11,16], uv:{up:_rect(3,0,5,1), down:_rect(1,0,3,1),
+      south:_rect(1,1,3,5), north:_rect(4,1,6,5), west:_rect(0,1,1,5), east:_rect(3,1,4,5)}}
+  ],
+  bedHead: [
+    _mattress(0, {south:[[6,6],[22,6],[22,0],[6,0]]}),            // head end
+    _leg(50,6,[0,0,13,3,3,16]), _leg(50,18,[13,0,13,16,3,16])
+  ],
+  bedFoot: [
+    _mattress(22, {north:[[22,28],[6,28],[6,22],[22,22]]}),       // foot end
+    _leg(50,0,[0,0,0,3,3,3]), _leg(50,12,[13,0,0,16,3,3])
+  ]
+};
+const EFACES = {   // corners TL,TR,BR,BL for a box a..b (as seen from outside)
+  up:    {n:[0,1,0],  q:(a,b)=>[[a[0],b[1],a[2]],[b[0],b[1],a[2]],[b[0],b[1],b[2]],[a[0],b[1],b[2]]]},
+  down:  {n:[0,-1,0], q:(a,b)=>[[a[0],a[1],b[2]],[b[0],a[1],b[2]],[b[0],a[1],a[2]],[a[0],a[1],a[2]]]},
+  north: {n:[0,0,-1], q:(a,b)=>[[b[0],b[1],a[2]],[a[0],b[1],a[2]],[a[0],a[1],a[2]],[b[0],a[1],a[2]]]},
+  south: {n:[0,0,1],  q:(a,b)=>[[a[0],b[1],b[2]],[b[0],b[1],b[2]],[b[0],a[1],b[2]],[a[0],a[1],b[2]]]},
+  east:  {n:[1,0,0],  q:(a,b)=>[[b[0],b[1],b[2]],[b[0],b[1],a[2]],[b[0],a[1],a[2]],[b[0],a[1],b[2]]]},
+  west:  {n:[-1,0,0], q:(a,b)=>[[a[0],b[1],a[2]],[a[0],b[1],b[2]],[a[0],a[1],b[2]],[a[0],a[1],a[2]]]}
+};
+// Emit an entity model at block (x,y,z), turned q quarter turns (south -> west -> north -> east).
+function emitEntityModel(buf, x, y, z, parts, q, cell, hex){
+  const W = 64, H = 64;
+  const rotP = (px,pz)=>{ for(let i=0;i<q;i++){ const t = px; px = 16-pz; pz = t; } return [px,pz]; };
+  const rotV = (nx,nz)=>{ for(let i=0;i<q;i++){ const t = nx; nx = -nz; nz = t; } return [nx,nz]; };
+  for(const p of parts){
+    const a = p.box.slice(0,3), b = p.box.slice(3);
+    for(const fn in p.uv){
+      const F = EFACES[fn], uv = p.uv[fn];
+      const pts = F.q(a,b).map(c=>{ const [X,Z] = rotP(c[0],c[2]); return [x+X/16, y+c[1]/16, z+Z/16]; });
+      const [nx,nz] = rotV(F.n[0],F.n[2]), nor = [nx,F.n[1],nz];
+      const shade = nor[1]>0 ? 1 : nor[1]<0 ? 0.55 : Math.abs(nx)>0.5 ? 0.8 : 0.9;
+      const uvs = cell!=null ? uv.map(([u,v])=>cellUV(cell,u/W,v/H)) : null;
+      // TL,TR,BR,BL runs clockwise seen from outside; reverse it so the triangles face outwards
+      // (a double-sided material would otherwise light them as back faces).
+      pushQuad(buf, pts.reverse(), nor, cell!=null ? 0xffffff : hex, shade, uvs && uvs.reverse());
+    }
+  }
+}
 const edgeBox = (sx,sz,t)=> sx>0?[16-t,0,0,16,16,16] : sx<0?[0,0,0,t,16,16] : sz>0?[0,0,16-t,16,16,16] : [0,0,0,16,16,t];
 function shapeOf(n, st){
   if(SKIP.test(n)) return null;
@@ -3310,75 +3396,19 @@ function shapeOf(n, st){
     const A = [[1,0],[-1,0],[0,1],[0,-1]][dv(st.direction ?? st.cardinal_direction,['east','west','south','north'])];
     return multi([edge(A[0],A[1],3)]);
   }
-  // Beds – vanilla-like half models. Foot + head each fill one block.
-  // Mattress 3–9, wooden legs, headboard on head half. Matches official item proportions.
+  // Beds and chests are block entities in Minecraft: drawn from a 64×64 entity texture
+  // with per-face UVs (see ENTITY_MODELS). Bedrock bed direction: 0 south, 1 west, 2 north, 3 east
+  // = the way the head points from the foot.
   if(/_bed$/.test(n)){
     const head = on(st.head_piece_bit);
-    const dir = dv(st.direction ?? st.cardinal_direction, ['south','west','north','east']);
-    // Built facing south (foot at -Z / local z=0, head at +Z / local z=16)
-    const soft = [];  // mattress / sheets (colored)
-    const wood = [];  // legs + boards (oak)
-    soft.push([0,3,0,16,9,16]);           // mattress body
-    if(head){
-      soft.push([0,9,10,16,12,16]);       // pillow
-      wood.push([0,3,15,16,16,16]);       // headboard
-      wood.push([0,0,13,3,3,16],[13,0,13,16,3,16]); // head legs
-    }else{
-      wood.push([0,3,0,16,9,1]);          // foot board under sheet edge
-      wood.push([0,0,0,3,3,3],[13,0,0,16,3,3]);     // foot legs
-    }
-    // side rails (wood frame under mattress edges)
-    wood.push([0,3,0,1,5,16],[15,3,0,16,5,16]);
-    const remap = (b)=>{
-      const [x0,y0,z0,x1,y1,z1]=b;
-      const corners=[[x0,z0],[x1,z0],[x0,z1],[x1,z1]];
-      const mapXZ=(x,z)=>{
-        if(dir===0) return [x,z];
-        if(dir===1) return [z,16-x];
-        if(dir===2) return [16-x,16-z];
-        return [16-z,x];
-      };
-      let minX=16,minZ=16,maxX=0,maxZ=0;
-      for(const [x,z] of corners){
-        const [X,Z]=mapXZ(x,z);
-        minX=Math.min(minX,X); maxX=Math.max(maxX,X);
-        minZ=Math.min(minZ,Z); maxZ=Math.max(maxZ,Z);
-      }
-      return [minX,y0,minZ,maxX,y1,maxZ];
-    };
-    const m = {
-      k:'multi', color:blockColor(n), bed:true, head,
-      boxes: soft.map(remap),
-      woodBoxes: wood.map(remap)
-    };
-    return m;
+    const q = typeof (st.direction ?? st.cardinal_direction)==='string'
+      ? Math.max(0,['south','west','north','east'].indexOf(st.direction ?? st.cardinal_direction)) : (st.direction|0)&3;
+    return {k:'entity', ent:'bed', variant:n.replace(/_bed$/,''), parts:ENTITY_MODELS[head?'bedHead':'bedFoot'], q, color};
   }
-  // Chest – vanilla entity proportions (14×14 footprint, base to y=10, lid to y=14)
   if(n==='chest' || n==='trapped_chest' || n==='ender_chest'){
-    const dir = dv(st.facing_direction ?? st.direction ?? st.cardinal_direction, ['north','south','west','east']);
-    const parts = [
-      [1,0,1,15,10,15],   // base
-      [1,9,1,15,14,15],   // lid
-      [7,7,0,9,11,1]      // latch (north)
-    ];
-    const rot = (b)=>{
-      if(dir===0) return b;
-      const [x0,y0,z0,x1,y1,z1]=b;
-      const corners=[[x0,z0],[x1,z0],[x0,z1],[x1,z1]];
-      const map=(x,z)=>{
-        if(dir===1) return [16-x,16-z];
-        if(dir===2) return [z,16-x];
-        return [16-z,x];
-      };
-      let minX=16,minZ=16,maxX=0,maxZ=0;
-      for(const [x,z] of corners){
-        const [X,Z]=map(x,z);
-        minX=Math.min(minX,X); maxX=Math.max(maxX,X);
-        minZ=Math.min(minZ,Z); maxZ=Math.max(maxZ,Z);
-      }
-      return [minX,y0,minZ,maxX,y1,maxZ];
-    };
-    return {k:'multi', color:blockColor(n), chest:true, boxes:parts.map(rot)};
+    // The latch faces the chest's facing direction; the model is built facing south (+Z).
+    const q = [4,1,5,0].indexOf(chestFacingCull(st));   // south, west, north, east -> quarter turns
+    return {k:'entity', ent:'chest', variant:n==='chest'?'normal':n.replace(/_chest$/,''), parts:ENTITY_MODELS.chest, q:Math.max(0,q), color};
   }
   if(/fence_gate$/.test(n)){
     const spanX = (dv(st.direction ?? st.cardinal_direction,['south','west','north','east'])&1)===0, [y0,y1] = on(st.in_wall_bit) ? [2,13] : [5,16];
@@ -3399,13 +3429,14 @@ function shapeOf(n, st){
     const b = {west:[11,3,7,13,13,9],east:[3,3,7,5,13,9],north:[7,3,11,9,13,13],south:[7,3,3,9,13,5]}[v] || [7,0,7,9,10,9];
     return multi([b]);
   }
-  if(/lantern$/.test(n)) return multi([st.hanging ? [5,1,5,11,8,11] : [5,0,5,11,7,11]]);
+  if(/^(soul_)?lantern$/.test(n)) return multi([st.hanging ? [5,1,5,11,8,11] : [5,0,5,11,7,11]]);
   if(/(^|_)chain$/.test(n)){
     const a = st.pillar_axis;
     return multi([a==='x'?[0,6.5,6.5,16,9.5,9.5] : a==='z'?[6.5,6.5,0,9.5,9.5,16] : [6.5,0,6.5,9.5,16,9.5]]);
   }
   if(/snow_layer$/.test(n)) return multi([[0,0,0,16,((st.height|0)+1)*2,16]]);
   if(/_pane$|^iron_bars$|_bars$/.test(n)) return {k:'pane',color,trans:/glass/.test(n)};
+  for(const [re,bs] of MULTI_PROPS) if(re.test(n)) return multi(bs);
   for(const [re,b] of BOX_PROPS) if(re.test(n)) return {k:'box',box:b,color};
   if(/_stairs$/.test(n)) return {k:'stairs',color,dir:dv(st.weirdo_direction ?? st.cardinal_direction,['east','west','south','north']),up:!!st.upside_down_bit};
   if(/_slab$/.test(n) && !/double/.test(n)) return {k:'slab',color,top:st['minecraft:vertical_half']==='top' || !!st.top_slot_bit};
@@ -3415,12 +3446,12 @@ function shapeOf(n, st){
   if(/_wall$/.test(n)) return {k:'post',color,w:8,h:16,aw:6,ay:[0,14],st};
   if(n==='dirt_path' || n==='grass_path') return multi([[0,0,0,16,15,16]]); // path is 15/16 tall
   if(n==='snow' || n==='snow_layer') return multi([[0,0,0,16,((st.height|0)+1)*2,16]]);
-  if(CROSS.test(n) && !/_block$/.test(n) && n!=='grass_block') return {k:'cross',color:plantColor(n)};
+  if(CROSS.test(n) && !/_block$/.test(n) && !NOT_CROSS.test(n)) return {k:'cross',color:plantColor(n)};
   // Logs / pillars orient by axis
   if(/_log$|_stem$|_wood$|_hyphae$|purpur_pillar|quartz_pillar|basalt|polished_basalt|bone_block|hay_block/.test(n)){
     return {k:'full',color,axis:st.pillar_axis||'y',trans:false};
   }
-  return {k:'full',color,axis:st.pillar_axis||null,trans:/glass|water|ice$/.test(n) && !/pane/.test(n)};
+  return {k:'full',color,axis:st.pillar_axis||null,front:facingCull(st),trans:/glass|water|ice$/.test(n) && !/pane/.test(n)};
 }
 function conn(st,dir,fence){
   if(fence) return !!st['minecraft:connection_'+dir];
@@ -3469,6 +3500,9 @@ function addBox(buf,a,b,cols,seed,cull){
     if(cull && cull[F.cull]) continue;
     let fk = F.f;                                   // logs lying on their side: end texture on the ends
     if(BCTX.axis==='x') fk = F.cull<2 ? 't' : 's'; else if(BCTX.axis==='z') fk = F.cull>=4 ? 't' : 's';
+    if(fk==='s' && BCTX.front!=null && BCTX.tx){                // furnace, dispenser, carved pumpkin, …
+      if(F.cull===BCTX.front && BCTX.tx.f) fk = 'f'; else if(F.cull===(BCTX.front^1) && BCTX.tx.k) fk = 'k';
+    }
     const pts = F.c(a,b), tex = BCTX.tx && BCTX.tx[fk];
     if(tex){
       const uvs = pts.map(p=>{ const t = uvOf(F,p,BCTX.o); return cellUV(tex.cell,t[0],t[1]); });
@@ -3520,7 +3554,7 @@ function buildStructure(name, size, palette, indices, entities, origin){
     const seed = x+','+y+','+z;
     const nb = (dx,dy,dz)=>{ const X=x+dx,Y=y+dy,Z=z+dz; if(X<0||Y<0||Z<0||X>=sx||Y>=sy||Z>=sz) return false; const j = at(X,Y,Z); return full[j]===1 || (s.trans && idx(j)===pi); };
     const A = [x,y,z], B = [x+1,y+1,z+1], u = 1/16;
-    BCTX.tx = s.tx || null; BCTX.o = A; BCTX.axis = s.axis || null;
+    BCTX.tx = s.tx || null; BCTX.o = A; BCTX.axis = s.axis || null; BCTX.front = s.front ?? null;
     if(s.k==='full'){
       const cull = [nb(1,0,0),nb(-1,0,0),nb(0,1,0),nb(0,-1,0),nb(0,0,1),nb(0,0,-1)];
       addBox(s.trans?glass:opaque,A,B,s.color,seed,cull);
@@ -3583,13 +3617,9 @@ function buildStructure(name, size, palette, indices, entities, origin){
         (list||[]).forEach((b,bi)=> addBox(opaque,[x+b[0]*u,y+b[1]*u,z+b[2]*u],[x+b[3]*u,y+b[4]*u,z+b[5]*u],col!=null?col:s.color,seed+tag+bi));
         BCTX.tx=prev;
       };
-      if(s.bed){
-        // mattress: bed/wool texture; legs+frame: oak plank texture (or wood-coloured fallback)
-        drawBoxes(s.boxes,'bed', s.txSoft || BCTX.tx, s.color);
-        drawBoxes(s.woodBoxes,'wood', s.txWood || null, 0xb8945f);
-      }else{
-        drawBoxes(s.boxes,'m', BCTX.tx, s.color);
-      }
+      drawBoxes(s.boxes,'m', BCTX.tx, s.color);
+    }else if(s.k==='entity'){
+      emitEntityModel(opaque, x, y, z, s.parts, s.q, atlas ? s.entCell : null, typeof s.color==='number' ? s.color : 0x9a6a2a);
     }else if(s.k==='box'){
       const b = s.box;
       addBox(opaque,[x+b[0]*u,y+b[1]*u,z+b[2]*u],[x+b[3]*u,y+b[4]*u,z+b[5]*u],s.color,seed);
@@ -4213,7 +4243,7 @@ function placeAtCell(cell, erase, opts){
       if(Math.abs(dx) > Math.abs(dz)) face = dx > 0 ? 3 : 2; // east : west
       else face = dz > 0 ? 1 : 0; // south : north
     }catch(e){}
-    states = {facing_direction:face};
+    states = {cardinal_direction:['north','south','west','east'][face]};
   }
 
   if(setBlockAt(x,y,z, buildBlock, states)){
@@ -5634,15 +5664,16 @@ const BUILTIN_PACK = "UEsDBBQAAAAIADpXcF1A9ARXfQQAAGsHAAAfAAAAdGV4dHVyZXMvYmxvY2
 let TEX = null;          // merged texture stack; later packs override earlier packs
 const TEXTURE_PACKS = [];
 function rebuildTexturePackStack(){
-  const bmp=new Map(), byPath=new Map(), terrain=new Map(), pbrByImage=new Map(); let blocks={};
+  const bmp=new Map(), byPath=new Map(), terrain=new Map(), pbrByImage=new Map(), nonBlock=new Set(); let blocks={};
   for(const pack of TEXTURE_PACKS){
+    if(pack.nonBlock) for(const v of pack.nonBlock) nonBlock.add(v);
     for(const [k,v] of pack.bmp) bmp.set(k,v);
     for(const [k,v] of pack.byPath) byPath.set(k,v);
     for(const [k,v] of pack.terrain) terrain.set(k,v);
     if(pack.pbrByImage) for(const [img,maps] of pack.pbrByImage) pbrByImage.set(img,maps);
     blocks=Object.assign(blocks,pack.blocks);
   }
-  TEX=TEXTURE_PACKS.length?{bmp,byPath,terrain,blocks,pbrByImage,count:bmp.size,name:TEXTURE_PACKS.map(x=>x.name).join(' + ')}:null;
+  TEX=TEXTURE_PACKS.length?{bmp,byPath,terrain,blocks,pbrByImage,nonBlock,count:bmp.size,name:TEXTURE_PACKS.map(x=>x.name).join(' + ')}:null;
   if(structSrc) rebuildStructure();
 }
 function removeTexturePack(index){
@@ -5695,6 +5726,9 @@ async function loadPackFile(file){
     toast('Reading texture pack…');
     const zip = await readZip(await file.arrayBuffer());
     const bmp = new Map(), byPath = new Map(), pbrByImage = new Map(), pbrFiles = new Map(), jobs = [];
+    // Item and entity images. Short-name lookups skip these, so a block never picks up
+    // an item icon (oak_door) or an entity atlas (boat/oak) that happens to share its name.
+    const nonBlock = new Set();
     let terrainName = null, blocksName = null;
     const normPath = p=>String(p||'').replace(/\\/g,'/').replace(/^\.\//,'').replace(/^\//,'').toLowerCase().replace(/\.(png|tga|jpe?g|webp)$/i,'');
     const imageExt = /\.(png|jpe?g|webp)$/i;
@@ -5725,6 +5759,7 @@ async function loadPackFile(file){
         jobs.push((async()=>{
           const bytes = await zip.get(nm);
           const b = await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+          nonBlock.add(b);
           byPath.set(path,b);
           byPath.set(normPath('textures/entity/'+rel.replace(/\.(png|jpe?g|webp)$/i,'')),b);
           if(folder==='bed'){
@@ -5757,6 +5792,7 @@ async function loadPackFile(file){
       jobs.push((async()=>{
         const bytes = await zip.get(nm);
         const b = await createImageBitmap(new Blob([bytes],{type:m[4]==='png'?'image/png':m[4].startsWith('jp')?'image/jpeg':'image/webp'}));
+        if(/^items?$/.test(m[2])) nonBlock.add(b);
         byPath.set(path,b); byPath.set(normPath(rel),b);
         const short=base.replace(/\.(png|jpe?g|webp)$/i,'');
         if(!bmp.has(short)) bmp.set(short,b);
@@ -5810,7 +5846,7 @@ async function loadPackFile(file){
         for(const [k,v] of Object.entries(defs)) blocks[k.toLowerCase().replace(/^minecraft:/,'')] = v;
       }catch(err){ console.warn('blocks.json',err); }
     }
-    const loadedPack={bmp,byPath,terrain,blocks,pbrByImage,count:bmp.size,name:file.name};
+    const loadedPack={bmp,byPath,terrain,blocks,pbrByImage,nonBlock,count:bmp.size,name:file.name};
     const existing=TEXTURE_PACKS.findIndex(x=>x.name===file.name);
     if(existing>=0) TEXTURE_PACKS.splice(existing,1);
     TEXTURE_PACKS.push(loadedPack);
@@ -5833,7 +5869,8 @@ function baseName(n){
   if(!m) return n;
   const b = m[1];
   if(WOODS.test(b)) return b+'_planks';
-  const fix = {stone_brick:'stone_bricks', brick:'bricks', mud_brick:'mud_bricks', nether_brick:'nether_bricks', red_nether_brick:'red_nether_bricks', quartz:'quartz_block', purpur:'purpur_block', prismarine_brick:'prismarine_bricks', end_stone_brick:'end_stone_bricks', deepslate_brick:'deepslate_bricks', deepslate_tile:'deepslate_tiles', polished_blackstone_brick:'polished_blackstone_bricks', cut_copper:'cut_copper'};
+  const fix = {stone_brick:'stone_bricks', mossy_stone_brick:'mossy_stone_bricks', brick:'bricks', mud_brick:'mud_bricks', nether_brick:'nether_bricks', red_nether_brick:'red_nether_bricks', quartz:'quartz_block', purpur:'purpur_block', prismarine_brick:'prismarine_bricks', end_stone_brick:'end_stone_bricks', deepslate_brick:'deepslate_bricks', deepslate_tile:'deepslate_tiles', polished_blackstone_brick:'polished_blackstone_bricks', tuff_brick:'tuff_bricks', cut_copper:'cut_copper',
+    light_weighted:'gold_block', heavy_weighted:'iron_block'};
   return fix[b] || b;
 }
 const SPECIAL = {
@@ -5895,6 +5932,8 @@ function nameVariants(n){
   };
   if(direct[n]) v.push(...direct[n]);
   if(/copper/.test(n) && !/^waxed_/.test(n)) v.push('waxed_'+n);
+  if(/^waxed_/.test(n)) v.push(n.replace(/^waxed_/,''), n.replace(/^waxed_/,'').replace(/_block$/,''));
+  if(/_block$/.test(n)) v.push(n.replace(/_block$/,''));          // dried_kelp_block -> dried_kelp_top/_side
   if((m = n.match(/^(.+)_(planks|log|wood|leaves|sapling|wool|concrete|concrete_powder|terracotta|glazed_terracotta|stained_glass)$/))){
     const c = m[1], t = m[2];
     v.push(t+'_'+c);
@@ -5924,9 +5963,12 @@ function lookupTex(name){
   const k = String(name).toLowerCase().replace(/^minecraft:/,'').replace(/\\/g,'/').replace(/\.(png|tga)$/i,'');
   const base=k.split('/').pop();
   const path = k.startsWith('textures/') ? k : 'textures/blocks/'+k;
+  // Block folders first. The short-name maps also hold item and entity images, so only
+  // accept those when they are block textures (an explicit textures/... path is always honoured).
+  const blockOnly = b=> b && !(TEX.nonBlock && TEX.nonBlock.has(b)) ? b : null;
   const direct = TEX.terrain.get(k) || TEX.terrain.get(base) ||
-    TEX.byPath.get(path) || TEX.byPath.get(k) || TEX.byPath.get('textures/block/'+k) ||
-    TEX.byPath.get('textures/terrain/'+k) || TEX.bmp.get(base);
+    TEX.byPath.get(path) || TEX.byPath.get('textures/block/'+k) ||
+    TEX.byPath.get('textures/terrain/'+k) || blockOnly(TEX.byPath.get(k)) || blockOnly(TEX.bmp.get(base));
   if(direct) return direct;
   // Bedrock packs commonly use older names for grass and foliage textures.
   const aliases = {
@@ -5997,10 +6039,27 @@ function lookupTex(name){
     melon:['melon_side'],
     pumpkin:['pumpkin_side'],
     jack_o_lantern:['pumpkin_face_on','jack_o_lantern'],
-    carved_pumpkin:['pumpkin_face_off','carved_pumpkin']
+    carved_pumpkin:['pumpkin_face_off','carved_pumpkin'],
+    magma_block:['magma'],
+    grindstone:['grindstone_round'],
+    chipped_anvil:['anvil'],
+    damaged_anvil:['anvil'],
+    moss_carpet:['moss_block'],
+    smooth_sandstone:['sandstone_top'],
+    smooth_red_sandstone:['red_sandstone_top'],
+    waxed_copper_block:['copper_block'],
+    dried_kelp_block:['dried_kelp_side','dried_kelp_side_a'],
+    pointed_dripstone:['pointed_dripstone_up_tip'],
+    bamboo:['bamboo_stalk'],
+    campfire:['campfire_log'],
+    soul_campfire:['campfire_log','soul_campfire_log_lit'],
+    hopper:['hopper_outside'],
+    tripwire_hook:['tripwire_hook'],
+    glow_lichen:['glow_lichen'],
+    nether_wart:['nether_wart_stage2','nether_wart_stage_2']
   };
   for(const a of (aliases[base]||[])){
-    const found=TEX.terrain.get(a)||TEX.bmp.get(a)||TEX.byPath.get('textures/blocks/'+a)||TEX.byPath.get('textures/block/'+a)||TEX.byPath.get(a);
+    const found=TEX.terrain.get(a)||TEX.byPath.get('textures/blocks/'+a)||TEX.byPath.get('textures/block/'+a)||blockOnly(TEX.bmp.get(a))||blockOnly(TEX.byPath.get(a));
     if(found) return found;
   }
   return null;
@@ -6097,9 +6156,39 @@ function bedTopTile(bmp){
   const side = cropTex(bmp, Math.round(0*sx), Math.round(22*sy), Math.round(6*sx), Math.round(16*sy), 16, 16);
   return foot || head || side;
 }
+// Blocks with a distinct front (f) and optionally back (k) face. The front is turned
+// to the block's facing state (see facingCull in 13-structure.js). Java names first, then Bedrock.
+const FACED = {
+  furnace:{f:['furnace_front','furnace_front_off'], s:['furnace_side'], t:['furnace_top'], b:['furnace_top']},
+  blast_furnace:{f:['blast_furnace_front','blast_furnace_front_off'], s:['blast_furnace_side'], t:['blast_furnace_top'], b:['blast_furnace_top']},
+  smoker:{f:['smoker_front','smoker_front_off'], s:['smoker_side'], t:['smoker_top'], b:['smoker_bottom']},
+  dispenser:{f:['dispenser_front','dispenser_front_horizontal'], s:['furnace_side'], t:['furnace_top'], b:['furnace_top']},
+  dropper:{f:['dropper_front','dropper_front_horizontal'], s:['furnace_side'], t:['furnace_top'], b:['furnace_top']},
+  observer:{f:['observer_front'], k:['observer_back'], s:['observer_side'], t:['observer_top'], b:['observer_top']},
+  carved_pumpkin:{f:['carved_pumpkin','pumpkin_face_off'], s:['pumpkin_side'], t:['pumpkin_top'], b:['pumpkin_top']},
+  jack_o_lantern:{f:['jack_o_lantern','pumpkin_face_on'], s:['pumpkin_side'], t:['pumpkin_top'], b:['pumpkin_top']},
+  crafting_table:{f:['crafting_table_front'], s:['crafting_table_side'], t:['crafting_table_top'], b:['oak_planks','planks_oak']},
+  fletching_table:{f:['fletching_table_front'], s:['fletching_table_side'], t:['fletching_table_top'], b:['birch_planks','planks_birch']},
+  smithing_table:{f:['smithing_table_front'], s:['smithing_table_side'], t:['smithing_table_top'], b:['smithing_table_bottom']},
+  cartography_table:{f:['cartography_table_side3'], s:['cartography_table_side1','cartography_table_side2'], t:['cartography_table_top'], b:['dark_oak_planks','planks_big_oak']},
+  loom:{f:['loom_front'], s:['loom_side'], t:['loom_top'], b:['loom_bottom']},
+  beehive:{f:['beehive_front'], s:['beehive_side'], t:['beehive_end'], b:['beehive_end']},
+  bee_nest:{f:['bee_nest_front'], s:['bee_nest_side'], t:['bee_nest_top'], b:['bee_nest_bottom']},
+  chiseled_bookshelf:{f:['chiseled_bookshelf_occupied','chiseled_bookshelf_empty'], s:['chiseled_bookshelf_side'], t:['chiseled_bookshelf_top'], b:['chiseled_bookshelf_top']},
+  sticky_piston:{s:['piston_side'], t:['piston_top_sticky'], b:['piston_bottom']}
+};
 function resolveFaces(name){
   const out = {t:null,s:null,b:null};
   const pick = (f,bm)=>{ if(bm) out[f] = {bmp:bm, tint:tintOf(name,f)}; };
+  if(FACED[name]){
+    const F = FACED[name], first = l=>{ for(const c of (l||[])){ const b = lookupTex(c); if(b) return b; } return null; };
+    const s = first(F.s), t = first(F.t), b = first(F.b), f = first(F.f), k = first(F.k);
+    if(s || t || f){
+      pick('t', t||s||f); pick('s', s||f||t); pick('b', b||t||s);
+      if(f) pick('f', f); if(k) pick('k', k);
+      return out;
+    }
+  }
   if(CROSS.test(name)){
     // Every small plant uses the same crossed-card 3D geometry as short grass.
     // Resolve only genuine alpha-cutout sprites: opaque block tiles and grayscale
@@ -6110,11 +6199,19 @@ function resolveFaces(name){
     if(name==='fern' || name==='large_fern') candidates=['fern','fern_texture','large_fern','double_plant_fern_bottom',...candidates];
     if(name==='dandelion') candidates=['flower_dandelion','dandelion',...candidates];
     if(name==='poppy') candidates=['flower_rose','poppy','flower_poppy',...candidates];
+    // Crops: show the fully grown stage (the plain name is the item icon).
+    const stage = {wheat:['wheat_stage7','wheat_stage_7'], carrots:['carrots_stage3','carrots_stage_3'], potatoes:['potatoes_stage3','potatoes_stage_3'],
+      beetroots:['beetroots_stage3','beetroots_stage_3'], sweet_berry_bush:['sweet_berry_bush_stage3'], nether_wart:['nether_wart_stage2','nether_wart_stage_2'],
+      sugar_cane:['sugar_cane','reeds'], mangrove_propagule:['mangrove_propagule']};
+    if(stage[name]) candidates=[...stage[name],...candidates];
+    // Two-block-tall plants: a single block shows the lower half.
+    const dbl = {lilac:'syringa', rose_bush:'rose', peony:'paeonia', sunflower:'sunflower', tall_grass:'grass', large_fern:'fern'};
+    if(dbl[name]) candidates=[name+'_bottom','double_plant_'+dbl[name]+'_bottom',...candidates];
     const plant = lookupPlantTex([...new Set(candidates)]);
     if(plant){
       // Minecraft grass sprites are often grayscale tint masks. Restore the
       // grass biome colour while leaving flower artwork's original colours alone.
-      const tint = /^(short_grass|grass|tall_grass|long_grass|fern|large_fern)$/.test(name) ? 0x79c05a : null;
+      const tint = tintOf(name,'s');   // grass, ferns, lily pad, sugar cane, vines
       out.t=out.s=out.b={bmp:plant,tint}; return out;
     }
     // If a pack has no usable transparent sprite, makeAtlas creates a safe
@@ -6237,20 +6334,8 @@ function resolveFaces(name){
     pick('t',tex); pick('s',tex); pick('b',tex);
   }else if(/_stairs$/.test(name) || /_slab$/.test(name)){
     // Prefer dedicated stair/slab textures; fall back to the parent full-block texture.
-    const parent = name.replace(/_stairs$/,'').replace(/_slab$/,'')
-      .replace(/_brick$/,'bricks').replace(/^brick$/,'bricks')
-      .replace(/^stone_brick$/,'stone_bricks').replace(/^mossy_stone_brick$/,'mossy_stone_bricks')
-      .replace(/^nether_brick$/,'nether_bricks').replace(/^red_nether_brick$/,'red_nether_bricks')
-      .replace(/^prismarine_brick$/,'prismarine_bricks')
-      .replace(/^deepslate_brick$/,'deepslate_bricks').replace(/^deepslate_tile$/,'deepslate_tiles')
-      .replace(/^polished_blackstone_brick$/,'polished_blackstone_bricks')
-      .replace(/^end_stone_brick$/,'end_stone_bricks')
-      .replace(/^purpur$/,'purpur_block').replace(/^quartz$/,'quartz_block')
-      .replace(/^smooth_quartz$/,'smooth_quartz').replace(/^cut_copper$/,'cut_copper')
-      .replace(/^cobbled_deepslate$/,'cobbled_deepslate').replace(/^polished_deepslate$/,'polished_deepslate')
-      .replace(/^smooth_stone$/,'smooth_stone').replace(/^smooth_sandstone$/,'smooth_sandstone')
-      .replace(/^cut_sandstone$/,'cut_sandstone').replace(/^smooth_red_sandstone$/,'smooth_red_sandstone')
-      .replace(/^cut_red_sandstone$/,'cut_red_sandstone');
+    // baseName maps oak_stairs -> oak_planks, stone_brick_slab -> stone_bricks, etc.
+    const parent = baseName(name);
     const own = lookupTex(name) || lookupTex(name+'_side') || lookupTex(name+'_top');
     const tex = own || lookupTex(parent) || lookupTex(parent+'_side') || lookupTex(parent+'_top');
     pick('t', tex); pick('s', tex); pick('b', tex);
@@ -6263,7 +6348,7 @@ function resolveFaces(name){
       .replace(/^cobblestone$/,'cobblestone').replace(/^mossy_cobblestone$/,'mossy_cobblestone')
       .replace(/^polished_blackstone$/,'polished_blackstone')
       .replace(/^stone$/,'stone').replace(/_planks$/,(m)=>m);
-    let tex = lookupTex(name) || lookupTex(parent) || lookupTex(p2);
+    let tex = lookupTex(name) || lookupTex(baseName(name)) || lookupTex(parent) || lookupTex(p2);
     if(/_fence$|_fence_gate$|_button$|_pressure_plate$/.test(name) && !tex){
       const wood = name.replace(/_fence_gate$|_fence$|_button$|_pressure_plate$/,'');
       tex = lookupTex(wood+'_planks') || lookupTex('planks_'+ (wood==='dark_oak'?'big_oak':wood));
@@ -6301,6 +6386,83 @@ function resolveFaces(name){
   }
   return out.t||out.s||out.b ? out : null;
 }
+// Doors: lower and upper halves have their own textures (the plain name is the item icon).
+function doorFaces(name, upper){
+  const wood = name.replace(/_door$/,''), bed = wood==='oak' ? 'wood' : wood==='dark_oak' ? 'dark_oak' : wood;
+  const half = upper ? ['_top','_upper'] : ['_bottom','_lower'];
+  const cands = [name+half[0], 'door_'+bed+half[1], 'door_'+wood+half[1], wood+'_door'+half[1]];
+  let tex = null; for(const c of cands){ tex = lookupTex(c); if(tex) break; }
+  if(!tex) return resolveFaces(name);
+  const f = {bmp:tex, tint:null};
+  return {t:f, s:f, b:f};
+}
+
+// Entity textures for chests and beds. Uses the pack's entity/chest/* or entity/bed/*
+// atlas when present (Java and Bedrock share the 64×64 layout), otherwise draws one.
+const _entityTexCache = new Map();
+function entityTexture(kind, variant){
+  const get = k=> TEX && (TEX.byPath.get(k) || TEX.bmp.get(k.split('/').pop()));
+  if(TEX){
+    if(kind==='chest'){
+      const b = TEX.byPath.get('textures/entity/chest/'+variant) || TEX.bmp.get('chest_'+variant) ||
+                (variant==='trapped' && TEX.byPath.get('textures/entity/chest/trapped_normal')) ||
+                (variant==='ender' && TEX.byPath.get('textures/entity/chest/ender_chest'));
+      if(b) return b;
+    }else if(kind==='bed'){
+      const alt = variant==='light_gray' ? 'silver' : variant;
+      const b = TEX.byPath.get('textures/entity/bed/'+variant) || TEX.byPath.get('textures/entity/bed/'+alt) || get('bed_'+variant);
+      if(b && (b.width||0)>=64) return b;
+    }
+  }
+  const key = kind+':'+variant;
+  if(_entityTexCache.has(key)) return _entityTexCache.get(key);
+  const c = kind==='chest' ? drawChestTexture(variant) : drawBedTexture(variant);
+  _entityTexCache.set(key, c); return c;
+}
+// Fallback chest texture in the vanilla 64×64 entity layout.
+function drawChestTexture(variant){
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const pal = variant==='ender' ? ['#1d2a2a','#0f1717','#2c4a46'] : ['#a5732e','#6b4719','#c08a3c'];
+  let h = hashStr('chest'+variant);
+  const rnd = ()=>{ h = (Math.imul(h,1664525)+1013904223)>>>0; return h/4294967296; };
+  const shade = (hex,k)=>{ const v = new THREE.Color(hex); return 'rgb('+(v.r*255*k|0)+','+(v.g*255*k|0)+','+(v.b*255*k|0)+')'; };
+  // cube unwrap of a w×h×d box at texture offset (u,v)
+  const box = (u,v,w,hh,d)=>{
+    const rects = [[u+d,v,w,d],[u+d+w,v,w,d],[u,v+d,d,hh],[u+d,v+d,w,hh],[u+d+w,v+d,d,hh],[u+2*d+w,v+d,w,hh]];
+    for(const [x,y,rw,rh] of rects){
+      for(let yy=0;yy<rh;yy++) for(let xx=0;xx<rw;xx++){
+        const edge = xx===0||yy===0||xx===rw-1||yy===rh-1;
+        g.fillStyle = shade(edge ? pal[1] : pal[(yy%4===3)?1:0], edge?1:(0.92+0.16*rnd()));
+        g.fillRect(x+xx,y+yy,1,1);
+      }
+    }
+  };
+  box(0,0,14,5,14);      // lid
+  box(0,19,14,10,14);    // base
+  g.fillStyle = variant==='ender' ? '#3fd0c0' : '#c9c9c9';   // latch
+  g.fillRect(0,0,6,5);
+  if(variant==='trapped'){ g.fillStyle = '#9a1e1e'; g.fillRect(14,14,14,1); g.fillRect(14,33,14,1); }
+  return c;
+}
+// Fallback bed texture in the vanilla 64×64 entity layout (blanket in the dye colour, white pillow).
+function drawBedTexture(variant){
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const col = new THREE.Color(DYE[variant] ?? 0xa03a32);
+  const css = k=> 'rgb('+Math.min(255,col.r*255*k|0)+','+Math.min(255,col.g*255*k|0)+','+Math.min(255,col.b*255*k|0)+')';
+  g.fillStyle = css(1); g.fillRect(0,0,44,44);
+  g.fillStyle = css(0.8);                               // blanket sides / ends slightly darker
+  g.fillRect(0,6,6,16); g.fillRect(22,6,6,16); g.fillRect(0,28,6,16); g.fillRect(22,28,6,16);
+  g.fillStyle = '#e8e8e8';                              // pillow + sheet at the head end
+  g.fillRect(6,6,16,6); g.fillRect(6,0,16,6); g.fillRect(0,6,6,6); g.fillRect(22,6,6,6);
+  g.fillStyle = '#d8d8d8'; g.fillRect(7,7,14,4);
+  g.fillStyle = '#c9c9c9'; g.fillRect(28,6,16,16); g.fillRect(28,28,16,16);   // underside
+  g.fillStyle = '#8a6a3a'; g.fillRect(50,0,12,24);      // legs
+  g.fillStyle = '#6b4f2a'; for(let v=0; v<24; v+=6) g.fillRect(50,v+5,12,1);
+  return c;
+}
+
 const _procCache = new Map();
 function procTex(name, face, hex){            // small noisy 16x16 tile in the block colour, for faces the pack has no texture for
   const key = name+':'+face+':'+hex;
@@ -6371,8 +6533,14 @@ function makeAtlas(shapes){
   for(const s of shapes){
     if(!s){ continue; }
     total++;
+    if(s.k==='entity'){
+      // Chest / bed: one 64×64 entity texture, mapped per face by the model's own UVs.
+      const bm = entityTexture(s.ent, s.variant);
+      let ix = cellOf.get(bm); if(ix===undefined){ ix = list.length+1; cellOf.set(bm,ix); list.push(bm); }
+      s.entCell = ix; textured++; continue;
+    }
     const cross = s.k==='cross';
-    let faces = resolveFaces(s.name);
+    let faces = s.k==='door' ? doorFaces(s.name, s.upper) : resolveFaces(s.name);
     if(s.name==='grass_block'){
       // Never replace a real resource-pack grass-side texture with the generated fallback.
       // The old code always overwrote it, which made custom grass look smeared or incorrect.
@@ -6383,7 +6551,8 @@ function makeAtlas(shapes){
     if(!faces && cross){ const tn = tintOf(s.name,'s'); s.tx = {}; for(const f of ['t','s','b']){ const bm = procPlant(s.name,s.color,tn!==null); let ix = cellOf.get(bm); if(ix===undefined){ ix = list.length+1; cellOf.set(bm,ix); list.push(bm); } s.tx[f] = {cell:ix,tint:tn}; } textured++; continue; }
     if(!faces) missing.push(s.name); else textured++;
     s.tx = {};
-    for(const f of ['t','s','b']){
+    for(const f of ['t','s','b','f','k']){
+      if((f==='f' || f==='k') && !(faces && faces[f])) continue;     // optional front / back faces
       let fc = faces ? (cross ? (faces.s||faces.t||faces.b) : faces[f]) : null;
       if(!fc){
         if(cross || s.trans){ s.tx[f] = null; continue; }
@@ -6393,21 +6562,6 @@ function makeAtlas(shapes){
       let idx = cellOf.get(fc.bmp);
       if(idx===undefined){ idx = list.length+1; cellOf.set(fc.bmp, idx); list.push(fc.bmp); }
       s.tx[f] = {cell:idx, tint:fc.tint};
-    }
-    // Bed: separate soft (mattress) + wood (legs/frame) atlas cells
-    if(s.bed && faces){
-      const reg = (bmp)=>{
-        if(!bmp) return null;
-        let idx = cellOf.get(bmp);
-        if(idx===undefined){ idx = list.length+1; cellOf.set(bmp, idx); list.push(bmp); }
-        return {cell:idx, tint:null};
-      };
-      const softBmp = faces._soft || (faces.t && faces.t.bmp);
-      const woodBmp = faces._wood || lookupTex('oak_planks') || lookupTex('planks_oak');
-      const softCell = reg(softBmp);
-      const woodCell = reg(woodBmp);
-      s.txSoft = softCell ? {t:softCell,s:softCell,b:softCell} : s.tx;
-      s.txWood = woodCell ? {t:woodCell,s:woodCell,b:woodCell} : null;
     }
   }
   let T = 16;
