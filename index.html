@@ -3854,7 +3854,7 @@ document.addEventListener('keydown', e=>{
 document.addEventListener('keyup', e=>{ _cineKeys[e.code] = false; });
 let _cineDragging = false, _cineLastX=0, _cineLastY=0;
 viewEl.addEventListener('pointerdown', e=>{
-  if(!inCineCam || e.button!==0) return;
+  if(!inCineCam || e.button!==0 || e.target !== renderer.domElement) return;
   _cineDragging = true; _cineLastX = e.clientX; _cineLastY = e.clientY;
   try{ viewEl.setPointerCapture(e.pointerId); }catch(_){}
 });
@@ -4672,6 +4672,8 @@ function paintBuildAt(e, erase){
   return true;
 }
 viewEl.addEventListener('pointerdown', e=>{
+  // Only clicks on the 3D canvas, not on panels/buttons overlaid on the view
+  if(e.target !== renderer.domElement) return;
   // Particle place mode (from Effects tab)
   if(placeFxType && e.button===0){
     const pt = pickParticlePlacePoint(e);
