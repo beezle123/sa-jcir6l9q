@@ -7348,6 +7348,7 @@ const MENUS = [
     {label:'Add mob', sub:Object.keys(MOB_DEFS).map(t=>({label:MOB_DEFS[t].label, fn:()=>placeMobNearPlayer(t)}))},
     {label:'Edit mob', sub:()=>mobs.length?mobs.map(m=>({label:m.label+' ('+m.id+')', fn:()=>selectMob(m.id), mark:()=>activeActor&&activeActor.kind==='mob'&&activeActor.id===m.id})):[{label:'No mobs yet',enabled:()=>false}]},
     {label:'Remove selected mob (Del)', fn:()=>{ if(activeActor&&activeActor.kind==='mob') removeMob(activeActor.id); else toast('Select a mob first (Player menu → Edit mob)'); }, enabled:()=>mobs.length>0},
+    {label:'Mob animation (Minecraft)', sub:()=>Object.entries(MOB_CLIPS).map(([k,c])=>({label:c.label, fn:()=>bakeMobClip(k)})), enabled:()=>!!(activeActor&&activeActor.kind==='mob')},
     {label:'Remove mob…', sub:()=>mobs.length?mobs.map(m=>({label:'🗑 '+m.label+' ('+m.id+')', fn:()=>removeMob(m.id)})):[{label:'No mobs',enabled:()=>false}]},
     {sep:1},
     {label:'Add particle effect', sub:Object.keys(PARTICLE_DEFS).map(t=>({label:PARTICLE_DEFS[t].label, fn:()=>placeParticleNearPlayer(t)}))},
@@ -7950,7 +7951,8 @@ function samplePath(plan, t, s, cache){
   const lt = Math.max(0, Math.min(e.t1-e.t0, t-e.t0)), u = (e.t1>e.t0) ? lt/(e.t1-e.t0) : 1;
   let pos, yaw = e.yaw0, pose, roll = 0;
   const idleA = cache.idle, tapA = cache.tap, jumpA = cache.jump, runA = cache.run;
-  const idleOf = lt2 => idleA.clip ? clipPose(idleA.clip, lt2*fps/idleA.clip.span, s) : idlePose(lt2, s, idleA.style);
+  const MT = cache.mob || null;            // mobs use their own Minecraft gait (28a-mob-anims.js)
+  const idleOf = lt2 => idleA.clip ? clipPose(idleA.clip, lt2*fps/idleA.clip.span, s) : MT ? mobAnimPose(MT, 'idle', {T:lt2*20}) : idlePose(lt2, s, idleA.style);
   if(e.kind==='move'){
     const d = u*e.horiz;
     const a = e.from, b = e.to;
@@ -7972,6 +7974,9 @@ function samplePath(plan, t, s, cache){
     roll = -Math.sign(dy)*Math.min(1, Math.abs(dy)/90)*Math.sin(Math.PI*clamp01(lt/turnT))*10*s.lean;
     if(runA.clip){
       pose = clipPose(runA.clip, (e.d0+d)/runA.clip.stride, s);
+    }else if(MT){
+      const v = s.speed*e.mv.mul;
+      pose = mobAnimPose(MT, 'walk', {p:(e.d0+d)*4, a:Math.min(1, Math.max(0.3, v*0.2*s.swing)), T:t*20, run:v>3.5, air:air>=0});
     }else{
       const mv = (s.runAnim && s.runAnim!=='auto' && PATH_MOVES[s.runAnim]) ? PATH_MOVES[s.runAnim] : e.mv;
       pose = gaitPose(mv, (e.d0+d)/strideOf(mv.legAmp*s.swing), s, t);
@@ -7980,23 +7985,23 @@ function samplePath(plan, t, s, cache){
     const nextStops = !ev[ev.indexOf(e)+1] || ev[ev.indexOf(e)+1].kind!=='move';
     const ease = Math.min(e.startStop ? smooth01(lt/0.18) : 1, nextStops ? smooth01((e.t1-e.t0-lt)/0.18) : 1);
     if(ease<1) pose = mixPose(idleOf(t), pose, ease);
-    if(air>=0) pose = mixPose(pose, airPose(air, s), Math.sin(Math.PI*clamp01(air)));
+    if(air>=0 && !MT) pose = mixPose(pose, airPose(air, s), Math.sin(Math.PI*clamp01(air)));
     pose.rot.Head[1] += dy*0.25*Math.sin(Math.PI*clamp01(lt/(turnT*1.6||1)));
   }else{
     pos = {x:e.pos.x, y:e.pos.y, z:e.pos.z};
     if(e.kind==='turnstep' || e.kind==='turn'){
       yaw = e.yaw0 + angDiff(e.yaw0, e.yaw1)*smooth01(u);
       if(e.kind==='turn') yaw = e.yaw0 + 180*smooth01(u);
-      pose = tapPose(lt, s.tapRate*2, s, 'taps', 0.7);
+      pose = MT ? mobAnimPose(MT, 'walk', {p:lt*7, a:0.4, T:t*20}) : tapPose(lt, s.tapRate*2, s, 'taps', 0.7);
     }else if(e.kind==='tap'){
-      pose = tapA.clip ? clipPose(tapA.clip, lt*fps/tapA.clip.span, s) : tapPose(lt, s.tapRate, s, tapA.style);
+      pose = tapA.clip ? clipPose(tapA.clip, lt*fps/tapA.clip.span, s) : MT ? mobAnimPose(MT, 'walk', {p:lt*s.tapRate*3, a:0.45, T:t*20}) : tapPose(lt, s.tapRate, s, tapA.style);
     }else if(e.kind==='jump'){
       const jl = jumpLen(s), k = (lt % jl)/jl;
-      pose = jumpA.clip ? clipPose(jumpA.clip, k, s) : jumpPose(k, s, jumpA.style);
+      pose = jumpA.clip ? clipPose(jumpA.clip, k, s) : MT ? mobAnimPose(MT, 'jump', {k, T:t*20}) : jumpPose(k, s, jumpA.style);
     }else if(e.kind==='wave'){
-      pose = wavePose(lt, s);
+      pose = MT ? mobAnimPose(MT, 'attack', {k:(lt%0.8)/0.8, T:t*20}) : wavePose(lt, s);
     }else if(e.kind==='look'){
-      pose = idlePose(lt, s, 'look');
+      pose = MT ? mobAnimPose(MT, 'look', {T:t*20}) : idlePose(lt, s, 'look');
     }else{
       pose = idleOf(t);
     }
@@ -8028,6 +8033,7 @@ function bakePath(quiet){
   let frames = Math.max(2, Math.ceil(plan.total*fps)+1);
   if(frames>2001){ frames = 2001; toast('Path is longer than 2000 frames – lower the FPS or shorten the path'); }
   const cache = {idle:animChoice(s,'idleAnim'), tap:animChoice(s,'tapAnim'), jump:animChoice(s,'jumpAnim'), run:animChoice(s,'runAnim')};
+  if(activeActor && activeActor.kind==='mob'){ const mm = getMob(activeActor.id); if(mm) cache.mob = mm.type; }
   const rp = restPos.Root, out = [];
   for(let f=0; f<frames; f++){
     const st = samplePath(plan, f/fps, s, cache);
@@ -8512,6 +8518,312 @@ function applyPathsData(list){
   for(const p of PATHS.values()){ try{ p.plan = buildPathPlan(p); }catch(_){} }
   rebuildPathVisual(); refreshPathUI();
 }
+/* ============================ Mob animations: Minecraft's own motion per mob family ============================ */
+// Each family moves the way the vanilla entity models do (Java setupAnim math):
+//   limbSwing p (grows ~4 per block walked), limbSwingAmount a (0..1, faster = bigger), ageInTicks T (20 per second).
+// Java radians are converted to this app's degrees: x stays, y and z flip (the rig is mirrored on y and z).
+// Used by the path tool (mobs walk, idle, hop with their real gait) and by Player → Mob animation (looping clips).
+
+const MOB_MD = 180/Math.PI;
+function mobFamily(type){
+  if(/^(zombie|husk|drowned|zombie_villager|zombified_piglin)$/.test(type)) return 'zombie';
+  if(/^(skeleton|stray|bogged|wither_skeleton|piglin|piglin_brute)$/.test(type)) return 'humanoid';
+  if(type==='enderman') return 'enderman';
+  if(/^(pillager|vindicator|evoker)$/.test(type)) return 'illager';
+  if(/^(villager|wandering_trader|witch)$/.test(type)) return 'villager';
+  if(type==='iron_golem') return 'golem';
+  if(type==='snow_golem') return 'snow_golem';
+  if(/^(cat|ocelot)$/.test(type)) return 'feline';
+  if(type==='chicken') return 'chicken';
+  if(/spider$/.test(type)) return 'spider';
+  if(type==='slime') return 'slime';
+  if(type==='frog') return 'frog';
+  if(type==='bee') return 'bee';
+  if(type==='blaze') return 'blaze';
+  if(type==='ghast') return 'ghast';
+  if(/squid$/.test(type)) return 'squid';
+  if(/^(hoglin|zoglin)$/.test(type)) return 'hoglin';
+  return 'quadruped';      // pig, cow, mooshroom, sheep, wolf, fox, panda, polar bear, creeper
+}
+// add a Java rotation (radians) / offset (model pixels, y down, -z front) to a bone
+function mobJR(P, b, x, y, z){ const r = P.rot[b]; if(!r) return; r[0] += (x||0)*MOB_MD; r[1] -= (y||0)*MOB_MD; r[2] -= (z||0)*MOB_MD; }
+function mobJP(P, b, x, y, z){ const q = P.pos[b]; if(!q) return; q[0] += (x||0); q[1] -= (y||0); q[2] -= (z||0); }
+function mobTri(x, period){ return (Math.abs(((x%period)+period)%period - period*0.5) - period*0.25) / (period*0.25); }
+
+// act: 'walk' | 'idle' | 'look' | 'attack' | 'jump'
+// o: {p, a, T, k (0..1 progress for attack / jump), run, scale, loopTicks (makes every T-based wave loop exactly)}
+function mobAnimPose(type, act, o={}){
+  const fam = mobFamily(type), P = mkPose();
+  const {cos, sin, abs, max, min, PI} = Math;
+  const a = act==='walk' ? (o.a ?? 0.6) : 0;
+  const p = act==='walk' ? (o.p || 0) : 0, W = p*0.6662;
+  const L = o.loopTicks || 0;
+  const fq = f=> L ? (2*PI*max(1, Math.round(f*L/(2*PI))))/L : f;          // snap a frequency to the loop
+  const T = o.T || 0, k = Math.max(0, Math.min(1, o.k || 0));
+  const osc = (f, ph=0)=> sin(T*fq(f) + ph), oc = (f, ph=0)=> cos(T*fq(f) + ph);
+  const attack = act==='attack', jump = act==='jump';
+
+  // Looking around (every mob with a head that can turn)
+  if((act==='idle' || act==='look') && !/^(blaze|ghast|squid|slime|bee)$/.test(fam)){
+    const s = act==='look' ? 1 : 0.4;
+    mobJR(P, 'Head', osc(0.031)*0.14*s, osc(0.023, 1)*0.85*s, 0);
+  }
+  // Jumping: a body arc everything shares (pixels); families add their own leg poses
+  const arc = jump ? 4*k*(1-k) : 0;
+  const humanArms = (armMul=1)=>{
+    mobJR(P,'Arm_R', cos(W+PI)*2*a*0.5*armMul); mobJR(P,'Arm_L', cos(W)*2*a*0.5*armMul);
+  };
+  const humanLegs = (legMul=1)=>{
+    mobJR(P,'Leg_R', cos(W)*1.4*a*legMul); mobJR(P,'Leg_L', cos(W+PI)*1.4*a*legMul);
+  };
+  const bobArms = ()=>{
+    mobJR(P,'Arm_R', osc(0.067)*0.05, 0, oc(0.09)*0.05+0.05);
+    mobJR(P,'Arm_L', -osc(0.067)*0.05, 0, -(oc(0.09)*0.05+0.05));
+  };
+  const swing = ()=>{                       // HumanoidModel.setupAttackAnimation
+    const f = k, by = sin(Math.sqrt(f)*PI*2)*0.2;
+    mobJR(P,'Torso', 0, by, 0);
+    const f1 = Math.pow(1-f, 4), f2 = sin((1-f1)*PI), f3 = sin(f*PI)*0.7*0.75;
+    mobJR(P,'Arm_R', -(f2*1.2+f3), by*2, sin(f*PI)*-0.4);
+  };
+  const hopBody = (h)=>{ mobJP(P,'Root', 0, -h*arc, 0); };
+  const quadLegs = (amp, f=W)=>{
+    mobJR(P,'Leg_R', cos(f)*amp*a);    mobJR(P,'Leg_L', cos(f+PI)*amp*a);
+    mobJR(P,'Arm_R', cos(f+PI)*amp*a); mobJR(P,'Arm_L', cos(f)*amp*a);
+  };
+
+  switch(fam){
+    case 'humanoid':
+      humanArms(); humanLegs(); bobArms();
+      if(attack) swing();
+      if(jump){ hopBody(9); mobJR(P,'Leg_R',-0.5*sin(k*PI)); mobJR(P,'Leg_L',0.3*sin(k*PI)); mobJR(P,'Arm_R',-0.6*sin(k*PI)); mobJR(P,'Arm_L',-0.6*sin(k*PI)); }
+      break;
+    case 'zombie': {
+      // ZombieModel / animateZombieArms: arms held out, raised higher when aggressive, they do not swing
+      humanLegs();
+      const f = sin(k*PI), f1 = sin((1-(1-k)*(1-k))*PI), up = -PI/(attack ? 1.5 : 2.25);
+      mobJR(P,'Arm_R', up + f*1.2 - f1*0.4, -(0.1 - f*0.6), 0);
+      mobJR(P,'Arm_L', up + f*1.2 - f1*0.4, 0.1 - f*0.6, 0);
+      bobArms();
+      if(jump){ hopBody(9); mobJR(P,'Leg_R',-0.5*sin(k*PI)); mobJR(P,'Leg_L',0.3*sin(k*PI)); }
+      break;
+    }
+    case 'enderman': {
+      const cl = v=> max(-0.4, min(0.4, v));
+      mobJR(P,'Arm_R', cl(cos(W+PI)*a*0.5)); mobJR(P,'Arm_L', cl(cos(W)*a*0.5));
+      mobJR(P,'Leg_R', cl(cos(W)*1.4*a*0.5)); mobJR(P,'Leg_L', cl(cos(W+PI)*1.4*a*0.5));
+      bobArms();
+      if(attack){ swing(); mobJP(P,'Head', 0, -2*sin(k*PI), 0); }
+      if(jump) hopBody(9);
+      break;
+    }
+    case 'illager':
+      humanArms(); humanLegs(0.5);
+      if(attack){ const r = sin(k*PI); mobJR(P,'Arm_R', -2.2*r, 0, 0.3*r); mobJR(P,'Arm_L', -2.2*r, 0, -0.3*r); }
+      if(jump) hopBody(8);
+      break;
+    case 'villager':
+      // Folded arms stay still; legs swing at half the player's amount
+      humanLegs(0.5);
+      if(attack) mobJR(P,'Head', 0, 0, 0.3*sin(0.45*(k*60)));          // "no!" head shake
+      if(jump) hopBody(8);
+      if(act==='idle' && type==='witch') mobJR(P,'Head', 0, 0, 0);
+      break;
+    case 'golem': {
+      // IronGolemModel: triangle-wave legs, arms swing against them
+      const tw = mobTri(W, 2*PI*4/3);
+      mobJR(P,'Leg_R', -1.5*tw*a); mobJR(P,'Leg_L', 1.5*tw*a);
+      mobJR(P,'Arm_R', (-0.2+1.5*tw)*a); mobJR(P,'Arm_L', (-0.2-1.5*tw)*a);
+      if(attack){ const t = 10*(1-k), v = -2 + 1.5*mobTri(t, 10); mobJR(P,'Arm_R', v); mobJR(P,'Arm_L', v); }
+      if(act==='idle') { mobJR(P,'Arm_R', osc(0.05)*0.03); mobJR(P,'Arm_L', -osc(0.05)*0.03); }
+      if(jump) hopBody(6);
+      break;
+    }
+    case 'snow_golem':
+      mobJR(P,'Torso', 0, sin(W)*0.12*a, 0);
+      mobJR(P,'Arm_R', 0, 0, sin(W)*0.15*a + osc(0.08)*0.04);
+      mobJR(P,'Arm_L', 0, 0, -sin(W)*0.15*a - osc(0.08)*0.04);
+      if(attack){ mobJR(P,'Arm_R', -1.3*sin(k*PI)); mobJR(P,'Torso', 0, -0.3*sin(k*PI), 0); }
+      if(jump) hopBody(8);
+      break;
+    case 'quadruped':
+      quadLegs(1.4);
+      if(type==='sheep' && act==='idle'){        // sheep graze now and then
+        const g = Math.pow(max(0, osc(0.045)), 3);
+        mobJP(P,'Head', 0, 9*g, 0); mobJR(P,'Head', g*(1.0 + 0.15*osc(1.2)));
+      }
+      if(type==='wolf' && act==='idle') mobJR(P,'Head', 0, 0, max(0, osc(0.05))*0.35);
+      if(type==='creeper' && attack){             // swelling before the blast
+        const f = k, w = 1 + sin(f*100)*f*0.01, xz = (1 + f*0.4)*w, y = (1 + f*0.1)/w;
+        P.scl.Torso = [xz, y, xz];
+      }else if(attack){
+        mobJR(P,'Head', 0.5*sin(k*PI)); mobJP(P,'Root', 0, 0, -3*sin(k*PI));
+      }
+      if(jump){ hopBody(7); mobJR(P,'Leg_R', 0.6*sin(k*PI)); mobJR(P,'Leg_L', 0.6*sin(k*PI)); mobJR(P,'Arm_R', -0.6*sin(k*PI)); mobJR(P,'Arm_L', -0.6*sin(k*PI)); }
+      break;
+    case 'hoglin':
+      quadLegs(1.2, W*1.5);
+      if(attack) mobJR(P,'Head', -0.8*sin(k*PI));      // head toss
+      if(jump){ hopBody(6); }
+      break;
+    case 'feline':
+      if(o.run){                                 // OcelotModel sprint: back legs together, front legs together
+        mobJR(P,'Leg_L', cos(W)*a); mobJR(P,'Leg_R', cos(W+0.3)*a);
+        mobJR(P,'Arm_L', cos(W+PI+0.3)*a); mobJR(P,'Arm_R', cos(W+PI)*a);
+      }else{
+        mobJR(P,'Leg_L', cos(W)*a); mobJR(P,'Leg_R', cos(W+PI)*a);
+        mobJR(P,'Arm_L', cos(W+PI)*a); mobJR(P,'Arm_R', cos(W)*a);
+      }
+      if(attack){ mobJR(P,'Arm_R', -1.2*sin(k*PI)); mobJR(P,'Head', -0.3*sin(k*PI)); }
+      if(jump){ hopBody(8); mobJR(P,'Leg_R', 0.7*sin(k*PI)); mobJR(P,'Leg_L', 0.7*sin(k*PI)); mobJR(P,'Arm_R', -0.7*sin(k*PI)); mobJR(P,'Arm_L', -0.7*sin(k*PI)); }
+      break;
+    case 'chicken': {
+      mobJR(P,'Leg_R', cos(W)*1.4*a); mobJR(P,'Leg_L', cos(W+PI)*1.4*a);
+      let flap = 0;
+      if(jump || o.air) flap = (osc(2.6)+1)*0.9;
+      if(attack) flap = (osc(2.6)+1)*0.6*sin(k*PI);
+      mobJR(P,'Arm_R', 0, 0, flap); mobJR(P,'Arm_L', 0, 0, -flap);
+      if(act==='idle'){ const g = Math.pow(max(0, osc(0.07)), 6); mobJR(P,'Head', g*1.0); mobJP(P,'Head', 0, 1.5*g, -1*g); }
+      if(attack){ mobJR(P,'Head', 0.9*sin(k*PI*2)); }
+      if(jump) hopBody(6);
+      break;
+    }
+    case 'spider': {
+      // SpiderModel: legs sweep sideways (yRot) and lift (zRot) in a ripple
+      const w2 = W*2;
+      const f3 = -(cos(w2)*0.4)*a, f4 = -(cos(w2+PI)*0.4)*a, f5 = -(cos(w2+PI/2)*0.4)*a, f6 = -(cos(w2+PI*1.5)*0.4)*a;
+      const f7 = abs(sin(W)*0.4)*a, f8 = abs(sin(W+PI)*0.4)*a, f9 = abs(sin(W+PI/2)*0.4)*a, f10 = abs(sin(W+PI*1.5)*0.4)*a;
+      mobJR(P,'Leg_R', 0, f3, f7);       mobJR(P,'Leg_L', 0, -f3, -f7);
+      mobJR(P,'Shin_R', 0, f4, f8);      mobJR(P,'Shin_L', 0, -f4, -f8);
+      mobJR(P,'ForeArm_R', 0, f5, f9);   mobJR(P,'ForeArm_L', 0, -f5, -f9);
+      mobJR(P,'Arm_R', 0, f6, f10);      mobJR(P,'Arm_L', 0, -f6, -f10);
+      if(attack){ const r = sin(k*PI); mobJR(P,'Arm_R', 0, 0, 0.9*r); mobJR(P,'Arm_L', 0, 0, -0.9*r); mobJR(P,'Head', -0.3*r); }
+      if(jump){ hopBody(10); const r = sin(k*PI)*0.5; for(const b of ['Leg_R','Shin_R','ForeArm_R','Arm_R']) mobJR(P,b,0,0,-r); for(const b of ['Leg_L','Shin_L','ForeArm_L','Arm_L']) mobJR(P,b,0,0,r); }
+      break;
+    }
+    case 'slime': {
+      // Slimes hop to move and squash when they land
+      let q = -1;
+      if(act==='walk'){ q = ((W/(2*PI))%1+1)%1; }
+      if(jump) q = k;
+      if(q>=0){
+        const air = q<0.7 ? q/0.7 : -1;
+        if(air>=0){ mobJP(P,'Root', 0, -10*4*air*(1-air), 0); const st = sin(air*PI); P.scl.Torso = [1-0.1*st, 1+0.2*st, 1-0.1*st]; }
+        else { const sq = sin((q-0.7)/0.3*PI); P.scl.Torso = [1+0.25*sq, 1-0.3*sq, 1+0.25*sq]; }
+      }else{
+        const b = 0.04*osc(0.15); P.scl.Torso = [1-b*0.5, 1+b, 1-b*0.5];
+      }
+      if(attack){ const sq = sin(k*PI); P.scl.Torso = [1+0.3*sq, 1-0.35*sq, 1+0.3*sq]; }
+      break;
+    }
+    case 'frog': {
+      // FrogAnimation walk: limbs paddle in turn, body rocks
+      const s1 = sin(W*1.5), c1 = cos(W*1.5);
+      mobJR(P,'Arm_R', -0.6*s1*a); mobJR(P,'Arm_L', 0.6*s1*a);
+      mobJR(P,'Leg_R', 0.7*c1*a);  mobJR(P,'Leg_L', -0.7*c1*a);
+      mobJR(P,'Torso', 0, 0.12*s1*a, 0);
+      if(jump){
+        const c0 = 0.2, c2 = 0.8;
+        if(k<c0){ const q = k/c0; mobJP(P,'Root',0,1.5*q,0); mobJR(P,'Leg_R',-0.4*q); mobJR(P,'Leg_L',-0.4*q); }
+        else if(k<c2){ const q = (k-c0)/(c2-c0); mobJP(P,'Root',0,-14*4*q*(1-q),0); mobJR(P,'Torso',-0.35*sin(q*PI)); mobJR(P,'Leg_R',1.3*sin(q*PI)); mobJR(P,'Leg_L',1.3*sin(q*PI)); mobJR(P,'Arm_R',-0.9*sin(q*PI)); mobJR(P,'Arm_L',-0.9*sin(q*PI)); }
+        else { const q = (k-c2)/(1-c2); mobJP(P,'Root',0,1.5*sin(q*PI),0); }
+      }
+      if(attack){ mobJR(P,'Head', -0.5*sin(k*PI)); }           // tongue strike: head flicks up
+      if(act==='idle') mobJP(P,'Head', 0, -0.4*max(0, osc(0.4)), 0); // throat pulse
+      break;
+    }
+    case 'bee': {
+      const wing = oc(2.1)*PI*0.15;
+      mobJR(P,'Arm_R', 0, 0, wing); mobJR(P,'Arm_L', 0, 0, -wing);
+      mobJR(P,'Torso', 0.1 + oc(0.18)*PI*0.025 + (act==='walk' ? 0.15*a : 0));
+      mobJP(P,'Torso', 0, -oc(0.18)*0.9, 0);
+      if(attack){ mobJR(P,'Torso', 0.6*sin(k*PI)); mobJP(P,'Root', 0, 0, -4*sin(k*PI)); }
+      if(jump) hopBody(8);
+      break;
+    }
+    case 'blaze': {
+      // Rods circle the body and bob up and down
+      const spin = T*fq(PI*0.05);
+      mobJR(P,'Torso', 0, -spin, 0); mobJR(P,'Head', 0, spin, 0);
+      ['Arm_R','Arm_L','Leg_R','Leg_L'].forEach((b,i)=> mobJP(P, b, 0, oc(0.25, i*2*0.25), 0));
+      mobJP(P,'Root', 0, -osc(0.1)*1.5, 0);
+      if(attack){ mobJR(P,'Head', 0.25*sin(k*PI)); }
+      if(jump) hopBody(6);
+      break;
+    }
+    case 'ghast':
+      ['Arm_R','Arm_L','Leg_R','Leg_L'].forEach((b,i)=> mobJR(P, b, 0.2*osc(0.3, [0,2,6,8][i]) + 0.4));
+      mobJP(P,'Root', 0, -osc(0.05)*2, 0);
+      if(attack){ mobJR(P,'Torso', -0.15*sin(k*PI)); }
+      if(jump) hopBody(4);
+      break;
+    case 'squid': {
+      // Tentacles open and close as it pushes through the water
+      const th = PI*0.08 + PI*0.22*abs(osc(act==='walk' ? 0.35 : 0.2));
+      [['Arm_R',0],['Leg_R',PI/2],['Arm_L',PI],['Leg_L',PI*1.5]].forEach(([b,ang])=> mobJR(P, b, th*sin(ang), 0, -th*cos(ang)));
+      mobJR(P,'Torso', osc(0.2)*0.1 + (act==='walk' ? -0.5*a : 0));
+      mobJP(P,'Root', 0, -osc(0.1)*1.5, 0);
+      if(jump) hopBody(6);
+      break;
+    }
+  }
+  return P;
+}
+// Blend two poses (used for seamless loops)
+function mobMixPose(A, B, t){
+  const P = mkPose();
+  for(const n of BONES) for(const f of ['rot','pos','scl']) P[f][n] = [0,1,2].map(i=> A[f][n][i] + (B[f][n][i]-A[f][n][i])*t);
+  return P;
+}
+
+/* ---------- Player → Mob animation: bake a looping clip on the selected mob ---------- */
+const MOB_CLIPS = {
+  walk:   {label:'Walk (loop)',   speed:1.8},
+  run:    {label:'Run (loop)',    speed:4.3},
+  idle:   {label:'Idle (loop)',   secs:4},
+  look:   {label:'Look around (loop)', secs:5},
+  attack: {label:'Attack',        secs:0.8},
+  jump:   {label:'Jump / hop',    secs:0.9}
+};
+function bakeMobClip(kind){
+  if(!activeActor || activeActor.kind!=='mob'){ toast('Select a mob first (Player → Edit mob)'); return; }
+  const m = getMob(activeActor.id); if(!m) return;
+  const C = MOB_CLIPS[kind]; if(!C) return;
+  const fam = mobFamily(m.type);
+  let secs, cycles = 0, a = 0;
+  if(C.speed){
+    cycles = fam==='golem' ? 4 : 2;
+    const cycleP = 2*Math.PI/0.6662, pPerSec = C.speed*4;
+    secs = cycles*cycleP/pPerSec;
+    a = Math.min(1, Math.max(0.3, C.speed*0.2));
+  }else secs = C.secs;
+  const frames = Math.max(2, Math.round(secs*fps));
+  const loopTicks = secs*20;
+  const ep = keys.length ? evalPose(cur) : null;
+  const base = clonePose(ep || (typeof readPose==='function' ? readPose() : mkPose()));
+  const act = kind==='run' ? 'walk' : kind;
+  const out = [];
+  for(let f=0; f<=frames; f++){
+    const u = f/frames, T = u*loopTicks;
+    const o = {T, loopTicks, k:u, a, run:kind==='run', scale:m.scale||1};
+    if(C.speed) o.p = u*cycles*2*Math.PI/0.6662;
+    const P = mobAnimPose(m.type, act, o);
+    for(const n of BONES){
+      for(let i=0;i<3;i++){ P.rot[n][i] += (n==='Root' ? base.rot.Root[i] : 0); }
+    }
+    for(let i=0;i<3;i++) P.pos.Root[i] += base.pos.Root[i];
+    out.push({f, rot:P.rot, pos:P.pos, scl:P.scl});
+  }
+  beforeEdit(true);
+  keys = out;
+  m.keys = cloneKeysArray(keys);
+  endF = frames; $('endF').value = endF;
+  if($('easing').value!=='linear') $('easing').value = 'linear';
+  cur = 0; applyPose(evalPose(cur));
+  refreshUI(); drawTimeline();
+  if(typeof scheduleAutosave==='function') scheduleAutosave();
+  toast(m.label+': '+C.label+' – '+frames+' frames');
+}
 /* ============================ Studio dock: Path · Outliner · Render ============================ */
 let dockTab = null;
 function openDock(tab){
@@ -8709,6 +9021,16 @@ function refreshProps(){
       rh.appendChild(hb);
     }
     box.appendChild(rh);
+    // Minecraft mob animations (walk / run / idle / attack / hop) as looping keyframes
+    if(s.isMob){
+      const rm = document.createElement('div'); rm.className = 'pr-row';
+      const lm = document.createElement('label'); lm.textContent = 'Mob anim'; rm.appendChild(lm);
+      const ms = document.createElement('select');
+      ms.title = 'Bake the Minecraft animation of this mob as keyframes (replaces its keys)';
+      ms.innerHTML = '<option value="">Choose…</option>' + Object.entries(MOB_CLIPS).map(([k,c])=>'<option value="'+k+'">'+c.label+'</option>').join('');
+      ms.onchange = ()=>{ const v = ms.value; ms.value = ''; if(v){ bakeMobClip(v); refreshProps(); } };
+      rm.appendChild(ms); box.appendChild(rm);
+    }
     const r4 = document.createElement('div'); r4.className = 'pr-row';
     const path = activePath();
     const l4 = document.createElement('label'); l4.textContent = 'Animation'; r4.appendChild(l4);
