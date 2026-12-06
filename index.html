@@ -731,6 +731,10 @@ header #btnMirrorPose, header #btnPlayerSkin, header #btnExportGif{
   border-radius:var(--radius-sm);padding:5px 9px;font-size:11px;color:var(--dim);
 }
 .bp-foot button.bp-act:hover{border-color:var(--acc);color:var(--txt)}
+.bp-foot .bp-sim select{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-sm);padding:4px 5px;font-size:11px;color:var(--dim)}
+.bp-foot #simToggle.on{border-color:var(--acc);color:var(--txt);background:color-mix(in srgb, var(--acc) 22%, var(--panel))}
+.bp-foot .bp-siminfo{font-size:10px;color:var(--muted);min-height:0;line-height:1.35}
+.bp-foot .bp-siminfo:empty{display:none}
 
 /* Timeline – cleaner */
 #app > #timeline, #timeline{
@@ -1146,8 +1150,16 @@ body.rendering #renderBadge{color:var(--acc2);border-color:var(--acc)}
           <span id="bpSelected">short grass</span>
         </div>
         <div class="bp-hints">
-          <span>Drag paint</span><span>Right-drag erase</span><span>Alt/Middle camera</span><span>Shift+drag select</span><span>Delete remove</span><span>B close</span>
+          <span>Drag paint</span><span>Right-drag erase</span><span>Alt/Middle camera</span><span>Click lever/door = use</span><span>Ctrl+click place on it</span><span>R turn block</span><span>Shift+drag select</span><span>Delete remove</span><span>B close</span>
         </div>
+        <div class="bp-row bp-sim">
+          <button type="button" class="bp-act" id="simToggle" title="Run Minecraft physics: redstone, water and lava flow, crop growth, hoppers">▶ Simulate</button>
+          <select id="simSpeed" title="Game speed"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="20">20×</option></select>
+          <select id="simGrow" title="Random tick speed: how fast crops, sugar cane and cactus grow (Minecraft default 3)"><option value="3">Growth normal</option><option value="30">Growth ×10</option><option value="300">Growth ×100</option></select>
+          <button type="button" class="bp-act" id="simStep" title="Advance one redstone tick (2 game ticks)">Step</button>
+          <button type="button" class="bp-act" id="simReset" title="Put the world back the way it was when the simulation started">Reset</button>
+        </div>
+        <div id="simInfo" class="bp-siminfo"></div>
         <div class="bp-row">
           <label>Height <input type="number" id="bpY" value="0" min="-64" max="128"></label>
           <span id="bpSelCount" style="font-weight:700;min-width:70px"></span>
@@ -3627,6 +3639,7 @@ function shapeOf(n, st){
   if(SKIP.test(n)) return null;
   const color = blockColor(n);
   { const raw = st; st = {}; for(const k in raw){ st[k] = raw[k]; st[k.replace(/^minecraft:/,'')] = raw[k]; } }   // new + old state names
+  if(typeof simShapeOf==='function'){ try{ const r = simShapeOf(n, st, color); if(r) return r; }catch(e){ console.warn('simShapeOf', n, e); } }
   const on = v=> v===true || v===1 || v==='true' || v==='1';
   const dv = (v,ord)=> typeof v==='string' && ord.indexOf(v)>=0 ? ord.indexOf(v) : ((v|0)&3);
   st.open_bit = on(st.open_bit ?? st.open); st.upside_down_bit = on(st.upside_down_bit) || st.vertical_half==='top';
@@ -3797,7 +3810,7 @@ function buildStructure(name, size, palette, indices, entities, origin){
     if(s.k!=='cross') occ[i] = 1;
     if(s.k==='full' && !s.trans) full[i] = 1;
   }
-  const opaque = newBuf(), glass = newBuf(), plants = newBuf();
+  const opaque = newBuf(), glass = newBuf(), plants = newBuf(), water = newBuf(), lava = newBuf();
   for(let x=0;x<sx;x++) for(let y=0;y<sy;y++) for(let z=0;z<sz;z++){
     const i = at(x,y,z), pi = idx(i), s = shapes[pi]; if(!s) continue;
     const seed = x+','+y+','+z;
@@ -3874,6 +3887,10 @@ function buildStructure(name, size, palette, indices, entities, origin){
       addBox(opaque,[x+b[0]*u,y+b[1]*u,z+b[2]*u],[x+b[3]*u,y+b[4]*u,z+b[5]*u],s.color,seed);
     }else if(s.k==='cross'){
       addCross(plants,x,y,z,s.color,seed);
+    }else if(s.k==='parts' || s.k==='wire' || s.k==='crop' || s.k==='fluid'){
+      // redstone, crops and fluids from the world simulation (29c-world-sim.js)
+      const sh = (dx,dy,dz)=>{ const X=x+dx,Y=y+dy,Z=z+dz; if(X<0||Y<0||Z<0||X>=sx||Y>=sy||Z>=sz) return null; return shapes[idx(at(X,Y,Z))] || null; };
+      simEmit(s, {x,y,z, opaque, glass, plants, water, lava, sh});
     }
   }
   // ---- meshes ----
@@ -3904,6 +3921,7 @@ function buildStructure(name, size, palette, indices, entities, origin){
     const m = new THREE.Mesh(geoFrom(buf), new THREE.MeshStandardMaterial(Object.assign(matOpts,extra||{})));
     m.name = label; group.add(m); return m;
   };
+  const mWater = mk(water,'Structure_water',{transparent:true,opacity:0.78,depthWrite:false,alphaTest:0}), mLava = mk(lava,'Structure_lava',{emissive:new THREE.Color(0xff5a10),emissiveIntensity:0.55,emissiveMap:atlasTex});
   const mOpaque = mk(opaque,'Structure_blocks'), mGlass = mk(glass,'Structure_glass',{transparent:true,opacity:atlasTex?0.85:0.45,depthWrite:false,alphaTest:atlasTex?0.02:0}), mPlants = mk(plants,'Structure_plants');
   // ---- walkable spots: solid full block with 2 free cells above and free neighbours ----
   const spots = [], free = (x,y,z)=> x>=0&&y>=0&&z>=0&&x<sx&&y<sy+2&&z<sz && (y>=sy || !occ[at(x,y,z)]);
@@ -3927,7 +3945,7 @@ function buildStructure(name, size, palette, indices, entities, origin){
     const p = e.Pos||[0,0,0], id = String(e.identifier||'entity').replace(/^minecraft:/,'');
     return {id, pos:new THREE.Vector3(p[0]-origin[0], p[1]-origin[1], p[2]-origin[2])};
   });
-  return {name,size,group,meshes:[mOpaque,mGlass,mPlants].filter(Boolean),pick:[mOpaque,mGlass,mPlants].filter(Boolean),spots,ents,center};
+  return {name,size,group,meshes:[mOpaque,mGlass,mPlants,mWater,mLava].filter(Boolean),pick:[mOpaque,mGlass,mPlants].filter(Boolean),spots,ents,center};
 }
 
 function disposeGroup(g){
@@ -3943,14 +3961,15 @@ function removeStructure(){
 
 /* ============================ Building mode ============================ */
 const BUILD_BLOCKS = {
-  Nature: ['grass_block','dirt','dirt_path','coarse_dirt','rooted_dirt','podzol','mycelium','mud','muddy_mangrove_roots','clay','sand','red_sand','gravel','snow_block','snow','ice','packed_ice','blue_ice','moss_block','moss_carpet','stone','cobblestone','mossy_cobblestone','smooth_stone','andesite','diorite','granite','deepslate','cobbled_deepslate','tuff','calcite','dripstone_block','pointed_dripstone','obsidian','crying_obsidian','netherrack','soul_sand','soul_soil','basalt','smooth_basalt','blackstone','gilded_blackstone','end_stone','bedrock','magma_block','bone_block'],
+  Nature: ['water','lava','grass_block','dirt','dirt_path','coarse_dirt','rooted_dirt','podzol','mycelium','mud','muddy_mangrove_roots','clay','sand','red_sand','gravel','snow_block','snow','ice','packed_ice','blue_ice','moss_block','moss_carpet','stone','cobblestone','mossy_cobblestone','smooth_stone','andesite','diorite','granite','deepslate','cobbled_deepslate','tuff','calcite','dripstone_block','pointed_dripstone','obsidian','crying_obsidian','netherrack','soul_sand','soul_soil','basalt','smooth_basalt','blackstone','gilded_blackstone','end_stone','bedrock','magma_block','bone_block'],
   Wood: ['oak_log','spruce_log','birch_log','jungle_log','acacia_log','dark_oak_log','mangrove_log','cherry_log','pale_oak_log','crimson_stem','warped_stem','stripped_oak_log','stripped_spruce_log','stripped_birch_log','stripped_jungle_log','stripped_acacia_log','stripped_dark_oak_log','oak_wood','spruce_wood','birch_wood','oak_planks','spruce_planks','birch_planks','jungle_planks','acacia_planks','dark_oak_planks','mangrove_planks','cherry_planks','bamboo_planks','bamboo_mosaic','crimson_planks','warped_planks','oak_leaves','spruce_leaves','birch_leaves','jungle_leaves','acacia_leaves','dark_oak_leaves','mangrove_leaves','cherry_leaves','azalea_leaves','flowering_azalea_leaves'],
   Building: ['bricks','stone_bricks','mossy_stone_bricks','cracked_stone_bricks','chiseled_stone_bricks','deepslate_bricks','cracked_deepslate_bricks','deepslate_tiles','cracked_deepslate_tiles','chiseled_deepslate','polished_deepslate','polished_andesite','polished_diorite','polished_granite','polished_blackstone','polished_blackstone_bricks','chiseled_polished_blackstone','quartz_block','smooth_quartz','chiseled_quartz_block','quartz_bricks','quartz_pillar','sandstone','smooth_sandstone','cut_sandstone','chiseled_sandstone','red_sandstone','smooth_red_sandstone','cut_red_sandstone','chiseled_red_sandstone','prismarine','prismarine_bricks','dark_prismarine','purpur_block','purpur_pillar','end_stone_bricks','nether_bricks','cracked_nether_bricks','chiseled_nether_bricks','red_nether_bricks','copper_block','cut_copper','exposed_copper','weathered_copper','oxidized_copper','waxed_copper_block','iron_bars','chain'],
   Colored: ['white_wool','orange_wool','magenta_wool','light_blue_wool','yellow_wool','lime_wool','pink_wool','gray_wool','light_gray_wool','cyan_wool','purple_wool','blue_wool','brown_wool','green_wool','red_wool','black_wool','white_concrete','orange_concrete','magenta_concrete','light_blue_concrete','yellow_concrete','lime_concrete','pink_concrete','gray_concrete','light_gray_concrete','cyan_concrete','purple_concrete','blue_concrete','brown_concrete','green_concrete','red_concrete','black_concrete','white_concrete_powder','orange_concrete_powder','red_concrete_powder','black_concrete_powder','white_terracotta','orange_terracotta','magenta_terracotta','light_blue_terracotta','yellow_terracotta','lime_terracotta','pink_terracotta','gray_terracotta','light_gray_terracotta','cyan_terracotta','purple_terracotta','blue_terracotta','brown_terracotta','green_terracotta','red_terracotta','black_terracotta','terracotta','white_glazed_terracotta','orange_glazed_terracotta','blue_glazed_terracotta','red_glazed_terracotta','glass','white_stained_glass','orange_stained_glass','light_blue_stained_glass','yellow_stained_glass','lime_stained_glass','pink_stained_glass','gray_stained_glass','cyan_stained_glass','purple_stained_glass','blue_stained_glass','brown_stained_glass','green_stained_glass','red_stained_glass','black_stained_glass','tinted_glass','white_carpet','orange_carpet','red_carpet','blue_carpet','black_carpet','gray_carpet','light_gray_carpet','green_carpet','yellow_carpet','pink_carpet'],
   Slabs: ['oak_slab','spruce_slab','birch_slab','jungle_slab','acacia_slab','dark_oak_slab','mangrove_slab','cherry_slab','bamboo_slab','bamboo_mosaic_slab','crimson_slab','warped_slab','stone_slab','smooth_stone_slab','cobblestone_slab','mossy_cobblestone_slab','stone_brick_slab','mossy_stone_brick_slab','brick_slab','sandstone_slab','smooth_sandstone_slab','cut_sandstone_slab','red_sandstone_slab','quartz_slab','smooth_quartz_slab','nether_brick_slab','red_nether_brick_slab','prismarine_slab','prismarine_brick_slab','dark_prismarine_slab','purpur_slab','deepslate_brick_slab','deepslate_tile_slab','cobbled_deepslate_slab','polished_deepslate_slab','cut_copper_slab','andesite_slab','diorite_slab','granite_slab','polished_andesite_slab','polished_diorite_slab','polished_granite_slab'],
   Stairs: ['oak_stairs','spruce_stairs','birch_stairs','jungle_stairs','acacia_stairs','dark_oak_stairs','mangrove_stairs','cherry_stairs','bamboo_stairs','bamboo_mosaic_stairs','crimson_stairs','warped_stairs','stone_stairs','cobblestone_stairs','mossy_cobblestone_stairs','stone_brick_stairs','mossy_stone_brick_stairs','brick_stairs','sandstone_stairs','smooth_sandstone_stairs','red_sandstone_stairs','quartz_stairs','smooth_quartz_stairs','nether_brick_stairs','red_nether_brick_stairs','prismarine_stairs','prismarine_brick_stairs','dark_prismarine_stairs','purpur_stairs','deepslate_brick_stairs','deepslate_tile_stairs','cobbled_deepslate_stairs','polished_deepslate_stairs','cut_copper_stairs','andesite_stairs','diorite_stairs','granite_stairs','polished_andesite_stairs','polished_diorite_stairs','polished_granite_stairs'],
   Fence: ['oak_fence','spruce_fence','birch_fence','jungle_fence','acacia_fence','dark_oak_fence','mangrove_fence','cherry_fence','bamboo_fence','crimson_fence','warped_fence','nether_brick_fence','oak_fence_gate','spruce_fence_gate','birch_fence_gate','jungle_fence_gate','acacia_fence_gate','dark_oak_fence_gate','cobblestone_wall','mossy_cobblestone_wall','stone_brick_wall','mossy_stone_brick_wall','brick_wall','sandstone_wall','red_sandstone_wall','nether_brick_wall','red_nether_brick_wall','andesite_wall','diorite_wall','granite_wall','prismarine_wall','deepslate_brick_wall','deepslate_tile_wall','cobbled_deepslate_wall','polished_deepslate_wall','blackstone_wall','polished_blackstone_wall','polished_blackstone_brick_wall'],
-  Redstone: ['redstone_block','redstone_lamp','redstone_torch','lever','oak_button','spruce_button','birch_button','jungle_button','acacia_button','dark_oak_button','stone_button','polished_blackstone_button','oak_pressure_plate','spruce_pressure_plate','birch_pressure_plate','stone_pressure_plate','light_weighted_pressure_plate','heavy_weighted_pressure_plate','polished_blackstone_pressure_plate','hopper','dropper','dispenser','observer','piston','sticky_piston','slime_block','honey_block','tnt','note_block','target','daylight_detector','tripwire_hook','iron_door','oak_door','spruce_door','birch_door','jungle_door','acacia_door','dark_oak_door','mangrove_door','cherry_door','bamboo_door','crimson_door','warped_door','iron_trapdoor','oak_trapdoor','spruce_trapdoor','birch_trapdoor','jungle_trapdoor','acacia_trapdoor','dark_oak_trapdoor'],
+  Redstone: ['redstone_wire','repeater','comparator','redstone_block','redstone_lamp','redstone_torch','lever','oak_button','spruce_button','birch_button','jungle_button','acacia_button','dark_oak_button','stone_button','polished_blackstone_button','oak_pressure_plate','spruce_pressure_plate','birch_pressure_plate','stone_pressure_plate','light_weighted_pressure_plate','heavy_weighted_pressure_plate','polished_blackstone_pressure_plate','hopper','dropper','dispenser','observer','piston','sticky_piston','slime_block','honey_block','tnt','note_block','target','daylight_detector','tripwire_hook','iron_door','oak_door','spruce_door','birch_door','jungle_door','acacia_door','dark_oak_door','mangrove_door','cherry_door','bamboo_door','crimson_door','warped_door','iron_trapdoor','oak_trapdoor','spruce_trapdoor','birch_trapdoor','jungle_trapdoor','acacia_trapdoor','dark_oak_trapdoor'],
+  Farming: ['water','farmland','wheat','carrots','potatoes','beetroots','pumpkin_stem','melon_stem','pumpkin','melon','sugar_cane','cactus','sand','hopper','chest','observer','piston','sticky_piston','redstone_wire','repeater','comparator','sponge','lava','obsidian','composter','hay_block'],
   Light: ['torch','soul_torch','lantern','soul_lantern','glowstone','shroomlight','sea_lantern','ochre_froglight','pearlescent_froglight','verdant_froglight','jack_o_lantern','campfire','soul_campfire','end_rod','beacon','magma_block','glow_lichen','candle','white_candle','orange_candle','yellow_candle','lime_candle','pink_candle','gray_candle','light_gray_candle','cyan_candle','purple_candle','blue_candle','brown_candle','green_candle','red_candle','black_candle'],
   Plants: ['short_grass','tall_grass','fern','large_fern','dead_bush','dandelion','poppy','blue_orchid','allium','azure_bluet','red_tulip','orange_tulip','white_tulip','pink_tulip','oxeye_daisy','cornflower','lily_of_the_valley','wither_rose','torchflower','sunflower','lilac','rose_bush','peony','oak_sapling','spruce_sapling','birch_sapling','jungle_sapling','acacia_sapling','dark_oak_sapling','cherry_sapling','mangrove_propagule','brown_mushroom','red_mushroom','crimson_fungus','warped_fungus','crimson_roots','warped_roots','nether_sprouts','sugar_cane','cactus','bamboo','vine','lily_pad','wheat','carrots','potatoes','beetroots','pumpkin','carved_pumpkin','melon','hay_block','dried_kelp_block','nether_wart_block','warped_wart_block','nether_wart','sweet_berry_bush','spore_blossom','azalea','flowering_azalea'],
   Ores: ['coal_ore','iron_ore','copper_ore','gold_ore','redstone_ore','lapis_ore','diamond_ore','emerald_ore','deepslate_coal_ore','deepslate_iron_ore','deepslate_copper_ore','deepslate_gold_ore','deepslate_redstone_ore','deepslate_lapis_ore','deepslate_diamond_ore','deepslate_emerald_ore','nether_gold_ore','nether_quartz_ore','ancient_debris','coal_block','iron_block','gold_block','diamond_block','emerald_block','lapis_block','raw_iron_block','raw_gold_block','raw_copper_block','amethyst_block','budding_amethyst','netherite_block'],
@@ -4362,6 +4381,7 @@ function setBlockAt(x,y,z, name, states){
 }
 function rebuildBuild(){
   if(!structSrc) return;
+  if(typeof simOnEdit==='function') simOnEdit();
   rebuildStructure();
   $('optStruct').checked = true; structGroup.visible = true;
   if(typeof scheduleAutosave==='function') scheduleAutosave();
@@ -4391,7 +4411,7 @@ function pickBuildTarget(e){
       // place against the face
       const place = h.point.clone().addScaledVector(n, 0.51);
       const erase = h.point.clone().addScaledVector(n, -0.51);
-      return {place: worldToCell(place), erase: worldToCell(erase), hit:h};
+      return {place: worldToCell(place), erase: worldToCell(erase), hit:h, normal:[n.x,n.y,n.z]};
     }
   }
   // Ground plane at current Y level
@@ -4495,7 +4515,12 @@ function placeAtCell(cell, erase, opts){
     states = {cardinal_direction:['north','south','west','east'][face]};
   }
 
-  if(setBlockAt(x,y,z, buildBlock, states)){
+  // redstone / fluids / crops: states from the click (wall side, facing) - see 29c-world-sim.js
+  let placeName = buildBlock;
+  const sp = typeof simPlace==='function' ? simPlace(buildBlock, opts.normal, [x,y,z]) : null;
+  if(sp){ placeName = sp.name; states = sp.states; }
+  if(setBlockAt(x,y,z, placeName, states)){
+    if(typeof simAfterPlace==='function') simAfterPlace(placeName, cell);
     if(!noRebuild) rebuildBuild();
     if(!silent) toast(buildBlock+' @ '+x+','+y+','+z);
     return true;
@@ -4903,7 +4928,7 @@ function paintBuildAt(e, erase){
   const k = cellKey(cell[0], cell[1], cell[2]);
   if(buildPaint && buildPaint.lastKey === k) return false;
   if(buildPaint) buildPaint.lastKey = k;
-  placeAtCell(cell, erase, {silent:true, noRebuild:true});
+  placeAtCell(cell, erase, {silent:true, noRebuild:true, normal:t.normal});
   if(buildPaint) buildPaint.placed++;
   // cheap live preview: rebuild every few blocks while dragging
   if(buildPaint && (buildPaint.placed===1 || buildPaint.placed%6===0)) rebuildBuild();
@@ -4956,6 +4981,8 @@ viewEl.addEventListener('pointerdown', e=>{
     try{ viewEl.setPointerCapture(e.pointerId); }catch(_){}
     return;
   }
+  // Using a lever / button / door / repeater ... (Ctrl+click still places against it)
+  if(e.button===0 && !e.ctrlKey && !e.metaKey && t.hit && typeof simTryUse==='function' && simTryUse(t)) return;
   // Paint mode: hold and drag to place/erase continuously (Minecraft-style)
   const erase = e.button===2;
   if(buildSelCells.size) clearBuildSelection();
@@ -5301,12 +5328,16 @@ const MOB_MODELS = {
   // ---- Humanoids ----
   zombie:   {label:'Zombie', group:'Hostile', tex:['zombie/zombie'], tw:64, th:64, color:0x3a7a3a, parts:humanoid64({outer:true}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
   husk:     {label:'Husk', group:'Hostile', tex:['zombie/husk'], tw:64, th:64, color:0x8a7a52, scale:1.0625, parts:humanoid64({outer:true}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
-  drowned:  {label:'Drowned', group:'Hostile', tex:['zombie/drowned'], tw:64, th:64, color:0x4a8a8a, parts:humanoid64({}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
+  drowned:  {label:'Drowned', group:'Hostile', tex:['zombie/drowned'], overlay:{tex:['zombie/drowned_outer_layer'], inflate:0.25}, tw:64, th:64, color:0x4a8a8a, parts:humanoid64({}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
   zombie_villager:{label:'Zombie Villager', group:'Hostile', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains'],'zombie/zombie_villager'], tw:64, th:64, color:0x4e7a3a,
     parts:villagerBase({armU:44, armV:22, hat:true}), variants:{farmer:{label:'Farmer', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/farmer']]},librarian:{label:'Librarian', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/librarian']]},armorer:{label:'Armorer', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/armorer']]},butcher:{label:'Butcher', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/butcher']]},cartographer:{label:'Cartographer', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/cartographer']]},cleric:{label:'Cleric', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/cleric']]},fisherman:{label:'Fisherman', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/fisherman']]},fletcher:{label:'Fletcher', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/fletcher']]},leatherworker:{label:'Leatherworker', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/leatherworker']]},shepherd:{label:'Shepherd', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/shepherd']]},stonemason:{label:'Stonemason', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/stonemason']]},toolsmith:{label:'Toolsmith', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/toolsmith']]},weaponsmith:{label:'Weaponsmith', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/weaponsmith']]},nitwit:{label:'Nitwit', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/nitwit']]}}, pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
   skeleton: {label:'Skeleton', group:'Hostile', tex:['skeleton/skeleton'], tw:64, th:32, color:0xd8d2c0, parts:humanoid32({thin:true, hat:true})},
-  stray:    {label:'Stray', group:'Hostile', tex:['skeleton/stray'], tw:64, th:32, color:0xa8b8b8, parts:humanoid32({thin:true, hat:true})},
-  bogged:   {label:'Bogged', group:'Hostile', tex:['skeleton/bogged'], tw:64, th:32, color:0x8a9a6a, parts:humanoid32({thin:true, hat:true})},
+  stray:    {label:'Stray', group:'Hostile', tex:['skeleton/stray'], overlay:{tex:['skeleton/stray_overlay'], inflate:0.25}, tw:64, th:32, color:0xa8b8b8, parts:humanoid32({thin:true, hat:true})},
+  bogged:   {label:'Bogged', group:'Hostile', tex:['skeleton/bogged'], overlay:{tex:['skeleton/bogged_overlay'], inflate:0.25}, tw:64, th:32, color:0x8a9a6a, parts:[...humanoid32({thin:true, hat:true}),
+    // mushrooms growing on the head (crossed planes)
+    {b:'Head', p:[3,-8,3], r:[0,Math.PI/4,0], c:[[50,16,-3,-3,0,6,4,0]], k:[{p:[0,0,0], r:[0,R90,0], c:[[50,16,-3,-3,0,6,4,0]]}]},
+    {b:'Head', p:[-3,-8,-3], r:[0,Math.PI/4,0], c:[[50,22,-3,-3,0,6,4,0]], k:[{p:[0,0,0], r:[0,R90,0], c:[[50,22,-3,-3,0,6,4,0]]}]},
+    {b:'Head', p:[-2,-1,4], r:[-R90,0,Math.PI/4], c:[[50,28,-3,-4,0,6,4,0]]}]},
   wither_skeleton:{label:'Wither Skeleton', group:'Hostile', tex:['skeleton/wither_skeleton'], tw:64, th:32, color:0x2a2a2a, scale:1.2, parts:humanoid32({thin:true, hat:true})},
   piglin:   {label:'Piglin', group:'Nether', tex:['piglin/piglin'], tw:64, th:64, color:0xd9a07a, parts:humanoid64({outer:true, hat:false,
     head:[[0,0,-5,-8,-4,10,8,8],[31,1,-2,-4,-5,4,4,1],[2,4,2,-2,-5,1,2,1],[2,0,-3,-2,-5,1,2,1]],
@@ -5317,7 +5348,7 @@ const MOB_MODELS = {
   piglin_brute:{label:'Piglin Brute', group:'Nether', tex:['piglin/piglin_brute'], tw:64, th:64, color:0x9a6a4a, parts:humanoid64({outer:true, hat:false,
     head:[[0,0,-5,-8,-4,10,8,8],[31,1,-2,-4,-5,4,4,1],[2,4,2,-2,-5,1,2,1],[2,0,-3,-2,-5,1,2,1]],
     extraHead:[{b:'Head', p:[4.5,-6,0], r:[0,0,-0.5236], c:[[51,6,0,0,-2,1,5,4]]},{b:'Head', p:[-4.5,-6,0], r:[0,0,0.5236], c:[[39,6,-1,0,-2,1,5,4]]}]})},
-  enderman: {label:'Enderman', group:'Hostile', tex:['enderman/enderman'], tw:64, th:32, color:0x161616, parts:[
+  enderman: {label:'Enderman', group:'Hostile', tex:['enderman/enderman'], overlay:{tex:['enderman/enderman_eyes'], inflate:0.02, glow:true, only:'Head'}, tw:64, th:32, color:0x161616, parts:[
     {b:'Torso', p:[0,-2,0], c:[[32,16,-4,-12,-2,8,12,4]]},
     {b:'Head', p:[0,-14,0], c:[[0,0,-4,-8,-4,8,8,8],[0,16,-4,-8,-4,8,8,8,-0.5]]},
     {b:'Arm_R', p:[-5,-12,0], c:[[56,0,-1,-2,-1,2,15,2]]},
@@ -5349,7 +5380,7 @@ const MOB_MODELS = {
   evoker:   {label:'Evoker', group:'Illagers', tex:['illager/evoker'], tw:64, th:64, color:0x2a2a3a, parts:villagerBase({})},
   villager: {label:'Villager', group:'Villagers', tex:[['villager/villager','villager/type/plains']], tw:64, th:64, color:0x8a5a3a, parts:villagerBase({crossed:true, hat:true}),
     variants:{plains:{label:'Plains', tex:[['villager/villager','villager/type/plains']]},desert:{label:'Desert', tex:[['villager/villager','villager/type/desert']]},jungle:{label:'Jungle', tex:[['villager/villager','villager/type/jungle']]},savanna:{label:'Savanna', tex:[['villager/villager','villager/type/savanna']]},snow:{label:'Snow', tex:[['villager/villager','villager/type/snow']]},swamp:{label:'Swamp', tex:[['villager/villager','villager/type/swamp']]},taiga:{label:'Taiga', tex:[['villager/villager','villager/type/taiga']]},farmer:{label:'Farmer', tex:[['villager/villager','villager/type/plains','villager/profession/farmer']]},librarian:{label:'Librarian', tex:[['villager/villager','villager/type/plains','villager/profession/librarian']]},armorer:{label:'Armorer', tex:[['villager/villager','villager/type/plains','villager/profession/armorer']]},butcher:{label:'Butcher', tex:[['villager/villager','villager/type/plains','villager/profession/butcher']]},cartographer:{label:'Cartographer', tex:[['villager/villager','villager/type/plains','villager/profession/cartographer']]},cleric:{label:'Cleric', tex:[['villager/villager','villager/type/plains','villager/profession/cleric']]},fisherman:{label:'Fisherman', tex:[['villager/villager','villager/type/plains','villager/profession/fisherman']]},fletcher:{label:'Fletcher', tex:[['villager/villager','villager/type/plains','villager/profession/fletcher']]},leatherworker:{label:'Leatherworker', tex:[['villager/villager','villager/type/plains','villager/profession/leatherworker']]},shepherd:{label:'Shepherd', tex:[['villager/villager','villager/type/plains','villager/profession/shepherd']]},stonemason:{label:'Stonemason', tex:[['villager/villager','villager/type/plains','villager/profession/stonemason']]},toolsmith:{label:'Toolsmith', tex:[['villager/villager','villager/type/plains','villager/profession/toolsmith']]},weaponsmith:{label:'Weaponsmith', tex:[['villager/villager','villager/type/plains','villager/profession/weaponsmith']]},nitwit:{label:'Nitwit', tex:[['villager/villager','villager/type/plains','villager/profession/nitwit']]}}},
-  wandering_trader:{label:'Wandering Trader', group:'Villagers', tex:['wandering_trader'], tw:64, th:64, color:0x3a5a8a, parts:villagerBase({crossed:true})},
+  wandering_trader:{label:'Wandering Trader', group:'Villagers', tex:['wandering_trader'], tw:64, th:64, color:0x3a5a8a, parts:villagerBase({crossed:true, hat:true})},
   iron_golem:{label:'Iron Golem', group:'Golems', tex:['iron_golem/iron_golem'], tw:128, th:128, color:0x9aa0a0, parts:[
     {b:'Torso', p:[0,-7,0], c:[[0,40,-9,-2,-6,18,12,11],[0,70,-4.5,10,-3,9,5,6,0.5]]},
     {b:'Head', p:[0,-7,-2], c:[[0,0,-4,-12,-5.5,8,10,8],[24,0,-1,-5,-7.5,2,4,2]]},
@@ -5404,13 +5435,13 @@ const MOB_MODELS = {
   ocelot:   {label:'Ocelot', group:'Animals', tex:['cat/ocelot'], tw:64, th:32, color:0xd8b060, parts:felineParts()},
   frog:     {label:'Frog', group:'Animals', tex:['frog/temperate_frog'], tw:48, th:48, color:0xc77a3a, parts:[
     {b:'Torso', p:[0,22,4], c:[[3,1,-3.5,-2,-8,7,3,9],[23,22,-3.5,-1,-8,7,0,9]]},
-    {b:'Head', p:[0,20,3], c:[[23,13,-3.5,-1,-7,7,0,9],[0,13,-3.5,-2,-7,7,3,9]], k:[
+    {b:'Head', p:[0,20,5], c:[[23,13,-3.5,-1,-7,7,0,9],[0,13,-3.5,-2,-7,7,3,9]], k:[
       {p:[-2,-3,-4.5], c:[[0,0,-1.5,-1,-1.5,3,2,3]]},
       {p:[2,-3,-4.5], c:[[0,5,-1.5,-1,-1.5,3,2,3]]}]},
-    {b:'Arm_L', p:[4,23,-2.5], c:[[0,32,-1,0,-1,2,3,3],[18,40,-4,3.01,-5,8,0,8]]},
-    {b:'Arm_R', p:[-4,23,-2.5], c:[[0,38,-1,0,-1,2,3,3],[2,40,-4,3.01,-5,8,0,8]]},
-    {b:'Leg_L', p:[3.5,21,4], c:[[14,25,-1,0,-2,3,3,4],[2,32,-2,3.01,-4,8,0,8]]},
-    {b:'Leg_R', p:[-3.5,21,4], c:[[0,25,-2,0,-2,3,3,4],[18,32,-6,3.01,-4,8,0,8]]}]},
+    {b:'Arm_L', p:[4,21,-2.5], c:[[0,32,-1,0,-1,2,3,3]], k:[{p:[0,3,-1], c:[[18,40,-4,0.01,-4,8,0,8]]}]},
+    {b:'Arm_R', p:[-4,21,-2.5], c:[[0,38,-1,0,-1,2,3,3]], k:[{p:[0,3,0], c:[[2,40,-4,0.01,-5,8,0,8]]}]},
+    {b:'Leg_L', p:[3.5,21,4], c:[[14,25,-1,0,-2,3,3,4]], k:[{p:[2,3,0], c:[[2,32,-4,0.01,-4,8,0,8]]}]},
+    {b:'Leg_R', p:[-3.5,21,4], c:[[0,25,-2,0,-2,3,3,4]], k:[{p:[-2,3,0], c:[[18,32,-4,0.01,-4,8,0,8]]}]}]},
   bee:      {label:'Bee', group:'Animals', tex:['bee/bee'], tw:64, th:64, color:0xe8b030, parts:[
     {b:'Torso', p:[0,19,0], c:[[0,0,-3.5,-4,-5,7,7,10],[26,7,0,-1,5,0,1,2]], k:[
       {p:[0,-2,-5], c:[[2,0,1.5,-2,-3,1,2,3],[2,3,-2.5,-2,-3,1,2,3]]},
@@ -5581,8 +5612,14 @@ function buildRigMob(type, colorOverride, variant){
   const mats = {
     main: rigMaterial(mobTextureFor(tl, def.tw, def.th), color),
     wool: def.wool ? rigMaterial(mobTextureFor(def.wool, def.tw, def.th), 0xf4f4f4) : null,
-    glass: rigMaterial(mobTextureFor(tl, def.tw, def.th), color, true)
+    glass: rigMaterial(mobTextureFor(tl, def.tw, def.th), color, true),
+    over: def.overlay ? rigMaterial(mobTextureFor(def.overlay.tex, def.tw, def.th), 0xffffff) : null
   };
+  if(mats.over){
+    mats.over.alphaTest = 0.05; mats.over.transparent = true; mats.over.depthWrite = false;
+    if(!mats.over.map) mats.over.visible = false;
+    if(def.overlay.glow){ mats.over.emissive = new THREE.Color(0xffffff); mats.over.emissiveMap = mats.over.map; mats.over.emissiveIntensity = 1; }
+  }
   if(def.glow){ mats.main.emissive = new THREE.Color(0xffffff); mats.main.emissiveMap = mats.main.map; mats.main.emissiveIntensity = 0.35; }
   const root = new THREE.Group(); root.name = 'MobRoot';
   const bones = {Root:root}, restPos = {};
@@ -5604,7 +5641,8 @@ function buildRigMob(type, colorOverride, variant){
     return g;
   };
   for(const n of BONES) if(n!=='Root') ensureBone(n);
-  const addPart = (parentObj, part, parentWorld)=>{
+  const addPart = (parentObj, part, parentWorld, boneOf)=>{
+    boneOf = boneOf || part.b;
     const g = new THREE.Group();
     const pw = parentWorld ? parentWorld : null;
     if(pw) g.position.copy(jRel(part.p));                 // child part: offset in the parent part's frame
@@ -5619,8 +5657,14 @@ function buildRigMob(type, colorOverride, variant){
       mesh.userData.matKey = mk;
       if(mk==='glass') mesh.renderOrder = 2;
       g.add(mesh);
+      // second texture layer on the same UVs (drowned jacket, stray / bogged clothes, enderman eyes)
+      if(mats.over && mk==='main' && (!def.overlay.only || def.overlay.only===boneOf)){
+        const o = new THREE.Mesh(mobBoxGeo(w,h,d,u,v,inf+def.overlay.inflate,def.tw,def.th,mir,vtb), mats.over);
+        o.position.copy(mesh.position); o.renderOrder = 1; o.userData.matKey = 'over'; o.castShadow = false;
+        g.add(o);
+      }
     }
-    for(const k of part.k||[]) addPart(g, k, true);
+    for(const k of part.k||[]) addPart(g, k, true, boneOf);
     parentObj.add(g);
   };
   for(const part of def.parts) addPart(bones[part.b] || bones.Torso, part, null);
@@ -5653,6 +5697,7 @@ function refreshMobTextures(){
     set(m.mats.glass, tl, m.color ?? def.color);
     if(def.glow){ m.mats.main.emissiveMap = m.mats.main.map; }
     set(m.mats.wool, def.wool, 0xf4f4f4);
+    if(m.mats.over && def.overlay){ const t = mobTextureFor(def.overlay.tex, def.tw, def.th); m.mats.over.map = t; m.mats.over.visible = !!t; if(def.overlay.glow) m.mats.over.emissiveMap = t; m.mats.over.needsUpdate = true; }
   }
 }
 
@@ -6655,7 +6700,14 @@ const FACED = {
   beehive:{f:['beehive_front'], s:['beehive_side'], t:['beehive_end'], b:['beehive_end']},
   bee_nest:{f:['bee_nest_front'], s:['bee_nest_side'], t:['bee_nest_top'], b:['bee_nest_bottom']},
   chiseled_bookshelf:{f:['chiseled_bookshelf_occupied','chiseled_bookshelf_empty'], s:['chiseled_bookshelf_side'], t:['chiseled_bookshelf_top'], b:['chiseled_bookshelf_top']},
-  sticky_piston:{s:['piston_side'], t:['piston_top_sticky'], b:['piston_bottom']}
+  sticky_piston:{s:['piston_side'], t:['piston_top_sticky'], b:['piston_bottom']},
+  lit_redstone_lamp:{s:['redstone_lamp_on','redstone_lamp_lit'], t:['redstone_lamp_on','redstone_lamp_lit'], b:['redstone_lamp_on','redstone_lamp_lit']},
+  unlit_redstone_torch:{s:['redstone_torch_off'], t:['redstone_torch_off'], b:['redstone_torch_off']},
+  farmland:{t:['farmland','farmland_dry'], s:['dirt'], b:['dirt']},
+  farmland_moist:{t:['farmland_moist','farmland_wet'], s:['dirt'], b:['dirt']},
+  daylight_detector:{t:['daylight_detector_top'], s:['daylight_detector_side'], b:['daylight_detector_side']},
+  daylight_detector_inverted:{t:['daylight_detector_inverted_top'], s:['daylight_detector_side'], b:['daylight_detector_side']},
+  wet_sponge:{s:['wet_sponge','sponge_wet'], t:['wet_sponge','sponge_wet'], b:['wet_sponge','sponge_wet']}
 };
 function resolveFaces(name){
   const out = {t:null,s:null,b:null};
@@ -7020,8 +7072,12 @@ function makeAtlas(shapes){
       let ix = cellOf.get(bm); if(ix===undefined){ ix = list.length+1; cellOf.set(bm,ix); list.push(bm); }
       s.entCell = ix; textured++; continue;
     }
+    if(s.k==='parts' || s.k==='wire' || s.k==='crop' || s.k==='fluid'){
+      simAtlas(s, names=>{ for(const nm of names){ const bm = lookupTex(nm); if(!bm) continue; let ix = cellOf.get(bm); if(ix===undefined){ ix = list.length+1; cellOf.set(bm,ix); list.push(bm); } return {cell:ix, tint:null}; } return null; });
+      textured++; continue;
+    }
     const cross = s.k==='cross';
-    let faces = s.k==='door' ? doorFaces(s.name, s.upper) : resolveFaces(s.name);
+    let faces = s.k==='door' ? doorFaces(s.name, s.upper) : resolveFaces(s.texName || s.name);
     if(s.name==='grass_block'){
       // Never replace a real resource-pack grass-side texture with the generated fallback.
       // The old code always overwrote it, which made custom grass look smeared or incorrect.
@@ -7091,7 +7147,7 @@ function makeAtlas(shapes){
     for(const kind of ['metalness','roughness','emissive','normal']) pbr[kind]=makePbrAtlas(kind);
   }
   if(typeof _previewCache!=='undefined') _previewCache.clear();
-  toast('Texture pack applied: '+textured+' of '+total+' block types textured'+(missing.length?' (missing: see console)':''));
+  if(!window.__simQuiet) toast('Texture pack applied: '+textured+' of '+total+' block types textured'+(missing.length?' (missing: see console)':''));
   return {canvas, cols, rows, pbr};
 }
 function rebuildStructure(){
@@ -9191,6 +9247,1403 @@ function fillHeldItemsUI(list, cats, search){
   }
   if($('bpSelected')) $('bpSelected').textContent = 'Click an item to put it in the '+(heldHand==='R'?'right':'left')+' hand';
 }
+/* ============================ World simulation ============================
+   Minecraft-style ticking for the build area:
+     - 20 game ticks per second, a redstone tick every 2 game ticks
+     - redstone: dust, torches, repeaters, comparators, levers, buttons, plates,
+       observers, lamps, pistons / sticky pistons (+ slime), doors, TNT, note blocks
+     - water & lava flow (Java rules: levels, falling columns, slope search,
+       infinite sources, obsidian / cobblestone / stone)
+     - farms: crops, farmland hydration, sugar cane, cactus, pumpkin & melon stems,
+       item drops pushed by water, hoppers and chests
+   The sim only rewrites blocks inside the current plot (it never grows it).
+   Module-level values used by the render hooks (shapeOf / makeAtlas, which can
+   run before this file is evaluated) are `var` or functions, never const/let. */
+
+var SIM = null;
+var SIMD = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];   // same order as FACES cull: E W U D S N
+var SIM_DIRN = ['east','west','up','down','south','north'];
+var SIM_HZ = [0,1,4,5];
+var SIM_UP = 2, SIM_DOWN = 3;
+
+function simInit(){
+  if(SIM) return SIM;
+  SIM = {on:false, speed:1, rts:3, gt:0, rt:0, timer:null, lastBuild:0, dirtyMesh:false,
+    comp:new Set(), wires:new Set(), tickers:new Set(), hoppers:new Set(),
+    sched:new Map(), pend:new Map(), upd:[], cmpOut:new Map(), lastPow:new Map(), plateLast:new Map(),
+    inv:new Map(), hopCd:new Map(), hopLock:new Set(), items:[], tnt:[], wc:new Map(),
+    palCache:[], palRef:null, palKeys:null, snap:null, size:null, origin:null, audio:null};
+  return SIM;
+}
+
+/* ---------------- world access ---------------- */
+var SIM_AIR = {n:'air', st:{}, k:'air'};
+function simOn(v){ return v===true || v===1 || v==='true' || v==='1'; }
+function simName(n){ return String(n||'').replace(/^minecraft:/,''); }
+function simIdx(x,y,z){ const s = structSrc.size; return (x*s[1]+y)*s[2]+z; }
+function simXYZ(i){ const s = structSrc.size, yz = s[1]*s[2]; return [Math.floor(i/yz), Math.floor(i/s[2])%s[1], i%s[2]]; }
+function simIn(x,y,z){ const s = structSrc.size; return x>=0&&y>=0&&z>=0&&x<s[0]&&y<s[1]&&z<s[2]; }
+function simPalInfo(pi){
+  const S = simInit();
+  if(S.palRef!==structSrc.pal){ S.palRef = structSrc.pal; S.palCache = []; S.palKeys = null; }
+  let e = S.palCache[pi]; if(e) return e;
+  const p = structSrc.pal[pi]; if(!p) return SIM_AIR;
+  const n = simName(p.name), st = {};
+  for(const k in (p.states||{})) st[k.replace(/^minecraft:/,'')] = p.states[k];
+  let k = 'other';
+  try{ const sh = shapeOf(n, p.states||{}); k = !sh ? 'air' : sh.k==='full' ? (sh.trans?'trans':'full') : (sh.k==='slab' && sh.top) ? 'topslab' : sh.k; }catch(_){}
+  e = {n, st, k, pi};
+  e.fluid = /^(flowing_)?water$/.test(n) ? 'water' : /^(flowing_)?lava$/.test(n) ? 'lava' : null;
+  e.cond = k==='full' && !SIM_NONCOND.test(n);
+  e.sturdy = k==='full' || k==='trans' || k==='topslab' || n==='hopper' || n==='farmland' || /^(soul_)?sand$|dirt_path/.test(n);
+  e.repl = k==='air' || simReplaceable(n);
+  S.palCache[pi] = e; return e;
+}
+function simGet(x,y,z){
+  if(!structSrc || !simIn(x,y,z)) return null;
+  const pi = structSrc.layer[simIdx(x,y,z)];
+  return pi<0 ? SIM_AIR : simPalInfo(pi);
+}
+function simKey(n, st){ return n+'|'+JSON.stringify(st||{}); }
+function simPalIndex(n, st){
+  const S = simInit();
+  if(S.palRef!==structSrc.pal || !S.palKeys){
+    S.palRef = structSrc.pal; S.palCache = []; S.palKeys = new Map();
+    structSrc.pal.forEach((p,i)=>{ const k = simKey('minecraft:'+simName(p.name), p.states||{}); if(!S.palKeys.has(k)) S.palKeys.set(k,i); });
+  }
+  const k = simKey('minecraft:'+n, st);
+  let i = S.palKeys.get(k);
+  if(i===undefined){ structSrc.pal.push({name:'minecraft:'+n, states:st||{}}); i = structSrc.pal.length-1; S.palKeys.set(k,i); }
+  return i;
+}
+// Write a block (inside the plot only). Returns true when something changed.
+function simSet(x,y,z, n, st){
+  if(!structSrc || !simIn(x,y,z)) return false;
+  const i = simIdx(x,y,z), pi = (!n || n==='air') ? -1 : simPalIndex(n, st||{});
+  if(structSrc.layer[i]===pi) return false;
+  structSrc.layer[i] = pi;
+  simChanged(i);
+  return true;
+}
+function simSetSt(p, b, patch){ return simSet(p[0],p[1],p[2], b.n, Object.assign({}, b.st, patch)); }
+
+/* ---------------- block classes ---------------- */
+var SIM_NONCOND = /glass|leaves|ice$|slime|honey|piston|observer|redstone_block|glowstone|sea_lantern|beacon|shulker|spawner|barrier|_slab$|stairs/;
+var SIM_CROPS = /^(wheat|carrots|potatoes|beetroots)$/;
+var SIM_STEMS = /^(pumpkin|melon)_stem$/;
+function simReplaceable(n){
+  if(SIM_CROPS.test(n) || SIM_STEMS.test(n) || /^attached_(pumpkin|melon)_stem$/.test(n)) return true;
+  if(/(^|_)torch$|^redstone_wire$|repeater$|comparator$|^lever$|_button$|^snow_layer$|^snow$|rail$|^tripwire$|^fire$|^vines?$/.test(n)) return true;
+  if(/sugar_cane|cactus|^bamboo$|kelp|seagrass|lily_pad/.test(n)) return false;
+  return CROSS.test(n) && !NOT_CROSS.test(n) && !/_block$/.test(n);
+}
+function simIsWire(b){ return !!b && b.n==='redstone_wire'; }
+function simIsTorch(b){ return !!b && (b.n==='redstone_torch' || b.n==='unlit_redstone_torch'); }
+function simIsRep(b){ return !!b && /^(un)?powered_repeater$/.test(b.n); }
+function simIsCmp(b){ return !!b && /^(un)?powered_comparator$/.test(b.n); }
+function simIsPlate(b){ return !!b && /pressure_plate$/.test(b.n); }
+function simIsButton(b){ return !!b && /_button$/.test(b.n); }
+function simIsContainer(b){ return !!b && /^(chest|trapped_chest|barrel|hopper)$/.test(b.n); }
+function simSlots(b){ return b.n==='hopper' ? 5 : 27; }
+function simOpp(d){ return d^1; }
+function simRepOut(st){ return [4,1,5,0][(st.direction|0)&3]; }      // Bedrock direction 0 S,1 W,2 N,3 E -> cull index
+function simFacing(st){ const i = ['east','west','up','down','south','north'].indexOf(st.facing); return i<0 ? 2 : i; }
+function simTorchAttach(st){
+  const f = st.torch_facing_direction;
+  const i = SIM_DIRN.indexOf(f);
+  return (i<0 || f==='up' || f==='top') ? SIM_DOWN : simOpp(i);
+}
+// lever / button: facing_direction 0 down,1 up,2 N,3 S,4 W,5 E = the way it points; attached to the opposite side
+function simFdAttach(st){ return [SIM_UP, SIM_DOWN, 4, 5, 0, 1][(st.facing_direction|0)] ?? SIM_DOWN; }
+function simAttach(b){
+  if(simIsTorch(b)) return simTorchAttach(b.st);
+  if(b.n==='lever' || simIsButton(b)) return simFdAttach(b.st);
+  return SIM_DOWN;
+}
+function simAdd(p,d,k=1){ return [p[0]+SIMD[d][0]*k, p[1]+SIMD[d][1]*k, p[2]+SIMD[d][2]*k]; }
+
+/* ---------------- change tracking ---------------- */
+function simClassify(i){
+  const S = SIM, [x,y,z] = simXYZ(i), b = simGet(x,y,z);
+  S.comp.delete(i); S.wires.delete(i); S.tickers.delete(i); S.hoppers.delete(i);
+  if(!b || b.k==='air') return;
+  const n = b.n;
+  if(n==='redstone_wire'){ S.wires.add(i); }
+  else if(simIsTorch(b) || simIsRep(b) || simIsCmp(b) || simIsPlate(b) || /redstone_lamp$|^(sticky_)?piston$|_door$|trapdoor$|fence_gate$|^tnt$|^note_block$/.test(n)) S.comp.add(i);
+  if(n==='hopper'){ S.hoppers.add(i); S.comp.add(i); }
+  if(SIM_CROPS.test(n) || SIM_STEMS.test(n) || /^sugar_cane$|^reeds$|^cactus$|^farmland$/.test(n)) S.tickers.add(i);
+}
+function simChanged(i){
+  const S = SIM; if(!S) return;
+  S.dirtyMesh = true; S.wc.clear();
+  simClassify(i);
+  S.upd.push(i);
+}
+function simRescan(){
+  const S = simInit();
+  S.comp.clear(); S.wires.clear(); S.tickers.clear(); S.hoppers.clear(); S.wc.clear();
+  S.palRef = null;
+  if(!structSrc) return;
+  const L = structSrc.layer;
+  for(let i=0;i<L.length;i++) if(L[i]>=0) simClassify(i);
+  S.size = structSrc.size.slice(); S.origin = (structSrc.origin||[0,0,0]).slice();
+}
+function simSchedule(i, type, delay){
+  const S = SIM, key = type+i, t = S.gt + delay, o = S.sched.get(key);
+  if(!o || o.t > t) S.sched.set(key, {t, i, type});
+}
+function simScheduleFluid(i){
+  const [x,y,z] = simXYZ(i), b = simGet(x,y,z);
+  if(b && b.fluid) simSchedule(i, 'f', b.fluid==='water' ? 5 : 30);
+}
+// Neighbour updates: support, fluids, lava contact, observers
+function simProcessUpdates(){
+  const S = SIM; let guard = 0;
+  while(S.upd.length && guard++ < 20000){
+    const i = S.upd.shift(), p = simXYZ(i);
+    for(let d=-1; d<6; d++){
+      const q = d<0 ? p : simAdd(p,d);
+      if(!simIn(...q)) continue;
+      const b = simGet(...q), j = simIdx(...q);
+      if(b.fluid){ simScheduleFluid(j); if(b.fluid==='lava') simLavaContact(q,b); }
+      if(d>=0){
+        simSupport(q, b);
+        if(b.n==='observer' && simFacing(b.st)===simOpp(d) && !S.sched.has('o'+j) && !simOn(b.st.powered_bit)) simSchedule(j,'o',2);
+      }else simSupport(q, b);
+    }
+  }
+}
+
+/* ---------------- drops & items ---------------- */
+function simDropsOf(b){
+  const n = b.n, g = b.st.growth|0, r = k=> 1+Math.floor(Math.random()*k);
+  if(n==='wheat') return g>=7 ? [['wheat',1],['wheat_seeds',r(3)]] : [['wheat_seeds',1]];
+  if(n==='carrots') return [['carrot', g>=7 ? 1+r(3) : 1]];
+  if(n==='potatoes') return [['potato', g>=7 ? 1+r(3) : 1]];
+  if(n==='beetroots') return g>=7 ? [['beetroot',1],['beetroot_seeds',r(3)]] : [['beetroot_seeds',1]];
+  if(n==='pumpkin_stem' || n==='attached_pumpkin_stem') return [['pumpkin_seeds',1]];
+  if(n==='melon_stem' || n==='attached_melon_stem') return [['melon_seeds',1]];
+  if(n==='melon' || n==='melon_block') return [['melon_slice',2+r(5)]];
+  if(n==='redstone_wire') return [['redstone',1]];
+  if(n==='unlit_redstone_torch') return [['redstone_torch',1]];
+  if(/repeater$/.test(n)) return [['repeater',1]];
+  if(/comparator$/.test(n)) return [['comparator',1]];
+  if(n==='piston_head' || b.fluid || n==='fire') return [];
+  if(n==='farmland') return [['dirt',1]];
+  if(/^(short_)?grass$|^tall_grass$|^fern$/.test(n)) return Math.random()<0.125 ? [['wheat_seeds',1]] : [];
+  if(n==='lit_redstone_lamp') return [['redstone_lamp',1]];
+  return [[n,1]];
+}
+function simBreak(p, drop=true){
+  const b = simGet(...p); if(!b || b.k==='air') return;
+  if(drop) for(const [id,c] of simDropsOf(b)) simSpawnItem(id, c, p[0]+.5, p[1]+.3, p[2]+.5);
+  simSet(...p, 'air');
+  if(/_door$/.test(b.n)){ const o = simAdd(p, simOn(b.st.upper_block_bit) ? SIM_DOWN : SIM_UP), ob = simGet(...o); if(ob && ob.n===b.n) simSet(...o,'air'); }
+}
+var SIM_ITEM_TEX = new Map();
+function simItemTexture(id){
+  if(SIM_ITEM_TEX.has(id)) return SIM_ITEM_TEX.get(id);
+  let bmp = null;
+  try{ const m = heldItemBitmaps(); bmp = m.get(id) || null; }catch(_){}
+  if(!bmp && typeof lookupTex==='function') bmp = lookupTex(id+'_side') || lookupTex(id) || lookupTex(id+'_top');
+  let tex = null;
+  if(bmp){
+    const c = document.createElement('canvas'), w = Math.min(bmp.width||16, bmp.height||16);
+    c.width = c.height = 16; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(bmp,0,0,w,w,0,0,16,16);
+    tex = new THREE.CanvasTexture(c); tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  SIM_ITEM_TEX.set(id, tex); return tex;
+}
+var simItemGroup = null;
+function simItemsGroup(){
+  if(!simItemGroup){ simItemGroup = new THREE.Group(); simItemGroup.name = 'Sim_items'; scene.add(simItemGroup); }
+  const o = structSrc && structSrc.origin || [0,0,0];
+  simItemGroup.position.set(o[0]||0, o[1]||0, o[2]||0);
+  return simItemGroup;
+}
+function simSpawnItem(id, count, x, y, z){
+  const S = SIM; if(!S || S.items.length > 400) return;
+  for(const it of S.items) if(it.id===id && Math.abs(it.x-x)<.6 && Math.abs(it.y-y)<.6 && Math.abs(it.z-z)<.6){ it.count += count; return; }
+  const tex = simItemTexture(id);
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({map:tex, color:tex?0xffffff:0xc08040, alphaTest:0.3, transparent:true}));
+  spr.scale.set(.32,.32,.32); simItemsGroup().add(spr);
+  S.items.push({id, count, x, y, z, vx:(Math.random()-.5)*.08, vy:.12, vz:(Math.random()-.5)*.08, age:0, spr});
+}
+function simRemoveItem(it){
+  if(it.spr){ simItemGroup && simItemGroup.remove(it.spr); it.spr.material.dispose(); }
+  it.dead = true;
+}
+function simBlocksItem(b){ return !!b && b.k!=='air' && !b.fluid && !b.repl && !simIsPlate(b) && !/carpet/.test(b.n); }
+function simFluidHeight(b){ return !b || !b.fluid ? 0 : (b.st.liquid_depth|0)===0 || (b.st.liquid_depth|0)>=8 ? 8/9 : (8-(b.st.liquid_depth|0))/9; }
+function simFlowVec(x,y,z){
+  const b = simGet(x,y,z), h = simFluidHeight(b); let fx = 0, fz = 0;
+  for(const d of SIM_HZ){
+    const q = simAdd([x,y,z],d), nb = simGet(...q); if(!nb) continue;
+    let dh = null;
+    if(nb.fluid===b.fluid) dh = h - simFluidHeight(nb);
+    else if(!simBlocksItem(nb)){ const bl = simGet(q[0],q[1]-1,q[2]); if(bl && bl.fluid===b.fluid) dh = h - (simFluidHeight(bl) - 8/9); else dh = h; }
+    if(dh!=null){ fx += SIMD[d][0]*dh; fz += SIMD[d][2]*dh; }
+  }
+  const l = Math.hypot(fx,fz); return l>1e-6 ? [fx/l, fz/l] : [0,0];
+}
+function simItemsTick(){
+  const S = SIM;
+  for(const it of S.items){
+    if(it.dead) continue;
+    it.age++;
+    if(it.age > 6000){ simRemoveItem(it); continue; }
+    const cx = Math.floor(it.x), cy = Math.floor(it.y), cz = Math.floor(it.z);
+    const here = simGet(cx,cy,cz);
+    if(here && here.fluid==='lava'){ simRemoveItem(it); continue; }
+    if(here && here.fluid==='water'){
+      const [fx,fz] = simFlowVec(cx,cy,cz);
+      it.vx += fx*0.014*1.6; it.vz += fz*0.014*1.6;
+      it.vy += 0.045; it.vy *= 0.75;
+      if((here.st.liquid_depth|0)>=8) it.vy -= 0.03;
+      it.vx *= 0.9; it.vz *= 0.9;
+    }else it.vy -= 0.04;
+    // axis-separated movement against solid cells
+    let nx = it.x + it.vx;
+    if(!simIn(Math.floor(nx),cy,cz)){ simRemoveItem(it); continue; }
+    if(simBlocksItem(simGet(Math.floor(nx),cy,cz))) it.vx = 0; else it.x = nx;
+    let nz = it.z + it.vz;
+    if(!simIn(Math.floor(it.x),cy,Math.floor(nz))){ simRemoveItem(it); continue; }
+    if(simBlocksItem(simGet(Math.floor(it.x),cy,Math.floor(nz)))) it.vz = 0; else it.z = nz;
+    let ny = it.y + it.vy, ground = false;
+    if(ny < 0){ simRemoveItem(it); continue; }
+    const below = simGet(Math.floor(it.x), Math.floor(ny), Math.floor(it.z));
+    if(it.vy<0 && simBlocksItem(below)){ it.y = Math.floor(ny)+1; it.vy = 0; ground = true; }
+    else if(it.vy>0 && simBlocksItem(simGet(Math.floor(it.x), Math.floor(ny+.25), Math.floor(it.z)))) it.vy = 0;
+    else it.y = ny;
+    if(ground){ it.vx *= 0.6; it.vz *= 0.6; } else { it.vx *= 0.98; it.vz *= 0.98; }
+    // hoppers collect what lands on / in them
+    const hx = Math.floor(it.x), hz = Math.floor(it.z), hy = Math.floor(it.y-0.05)-(ground?0:0);
+    for(const yy of [Math.floor(it.y), Math.floor(it.y)-1]){
+      const hb = simGet(hx,yy,hz);
+      if(hb && hb.n==='hopper' && !S.hopLock.has(simIdx(hx,yy,hz)) && it.y - yy < 2){
+        const inv = simInv(simIdx(hx,yy,hz));
+        const got = simInvAdd(inv, it.id, it.count, 5);
+        it.count -= got; if(it.count<=0){ simRemoveItem(it); }
+        break;
+      }
+    }
+    void hy;
+  }
+  if(S.items.some(it=>it.dead)) S.items = S.items.filter(it=>!it.dead);
+}
+function simItemsDraw(){
+  const S = SIM; if(!S) return;
+  simItemsGroup();
+  const t = performance.now()/1000;
+  for(const it of S.items) if(it.spr) it.spr.position.set(it.x, it.y+0.18+Math.sin(t*2+it.x)*0.04, it.z);
+  for(const e of S.tnt) if(e.mesh){ e.mesh.position.set(e.x+.5, e.y+.5, e.z+.5); const f = e.fuse%10<5; e.mesh.material.color.setHex(f?0xffffff:0xff8080); const s = 1+Math.max(0,(20-e.fuse))*0.01; e.mesh.scale.set(s,s,s); }
+}
+
+/* ---------------- inventories ---------------- */
+function simInv(i){ let v = SIM.inv.get(i); if(!v){ v = new Map(); SIM.inv.set(i,v); } return v; }
+function simInvUsed(inv){ let u = 0; for(const c of inv.values()) u += Math.ceil(c/64); return u; }
+function simInvAdd(inv, id, n, slots){
+  let free = 0; const have = inv.get(id)||0;
+  free += have ? (Math.ceil(have/64)*64 - have) : 0;
+  free += (slots - simInvUsed(inv))*64;
+  const add = Math.max(0, Math.min(n, free));
+  if(add) inv.set(id, have+add);
+  return add;
+}
+function simInvTakeOne(inv){ for(const [id,c] of inv){ if(c<=1) inv.delete(id); else inv.set(id,c-1); return id; } return null; }
+function simFullness(i, slots){
+  const inv = SIM.inv.get(i); if(!inv || !inv.size) return 0;
+  let f = 0; for(const c of inv.values()) f += c/64;
+  return Math.floor(1 + (f/slots)*14);
+}
+function simHopperTick(){
+  const S = SIM;
+  for(const i of S.hoppers){
+    let cd = (S.hopCd.get(i)||0) - 1;
+    if(cd > 0){ S.hopCd.set(i,cd); continue; }
+    if(S.hopLock.has(i)){ S.hopCd.set(i,0); continue; }
+    const p = simXYZ(i), b = simGet(...p), inv = simInv(i);
+    let moved = false;
+    const fd = b.st.facing_direction|0, d = [SIM_DOWN, SIM_DOWN, 5, 4, 1, 0][fd] ?? SIM_DOWN;
+    const tp = simAdd(p,d), tb = simGet(...tp);
+    if(inv.size && simIsContainer(tb)){
+      const id = [...inv.keys()][0], ti = simInv(simIdx(...tp));
+      if(simInvAdd(ti, id, 1, simSlots(tb))){ const c = inv.get(id); if(c<=1) inv.delete(id); else inv.set(id,c-1); moved = true; }
+    }
+    const ap = simAdd(p,SIM_UP), ab = simGet(...ap);
+    if(simIsContainer(ab) && ab.n!=='hopper'){
+      const ai = S.inv.get(simIdx(...ap));
+      if(ai && ai.size){ const id = [...ai.keys()][0]; if(simInvAdd(inv, id, 1, 5)){ const c = ai.get(id); if(c<=1) ai.delete(id); else ai.set(id,c-1); moved = true; } }
+    }
+    S.hopCd.set(i, moved ? 8 : 0);
+  }
+}
+
+/* ---------------- support rules ---------------- */
+function simSupport(p, b){
+  if(!b || b.k==='air' || b.fluid) return;
+  const n = b.n, below = simGet(p[0],p[1]-1,p[2]);
+  const brk = ()=> simBreak(p, true);
+  if(n==='piston_head'){ const bb = simGet(...simAdd(p, simOpp(simFacing(b.st)))); if(!bb || !/^(sticky_)?piston$/.test(bb.n) || !simOn(bb.st.extended)) simSet(...p,'air'); return; }
+  if(/^(sticky_)?piston$/.test(n) && simOn(b.st.extended)){ const hb = simGet(...simAdd(p, simFacing(b.st))); if(!hb || hb.n!=='piston_head') simSetSt(p, b, {extended:false}); return; }
+  if(SIM_CROPS.test(n) || SIM_STEMS.test(n) || /^attached_(pumpkin|melon)_stem$/.test(n)){
+    if(!below || below.n!=='farmland') return brk();
+    if(/^attached_/.test(n)){
+      const fruit = n==='attached_pumpkin_stem' ? 'pumpkin' : 'melon';
+      const ok = SIM_HZ.some(d=>{ const q = simGet(...simAdd(p,d)); return q && (q.n===fruit || (fruit==='melon' && q.n==='melon_block')); });
+      if(!ok) simSet(...p, n.replace(/^attached_/,''), {growth:7});
+    }
+    return;
+  }
+  if(n==='sugar_cane' || n==='reeds'){
+    if(below && (below.n==='sugar_cane' || below.n==='reeds')) return;
+    const soil = below && /^(grass_block|dirt|coarse_dirt|podzol|rooted_dirt|mycelium|moss_block|mud|muddy_mangrove_roots|sand|red_sand|suspicious_sand)$/.test(below.n);
+    const wet = soil && SIM_HZ.some(d=>{ const q = simGet(...simAdd([p[0],p[1]-1,p[2]],d)); return q && (q.fluid==='water' || q.n==='frosted_ice'); });
+    if(!wet) return brk();
+    return;
+  }
+  if(n==='cactus'){
+    if(!below || !(below.n==='cactus' || /^(red_)?sand$/.test(below.n))) return brk();
+    for(const d of SIM_HZ){ const q = simGet(...simAdd(p,d)); if(q && (q.fluid==='lava' || (q.k!=='air' && !q.fluid && !q.repl))) return brk(); }
+    return;
+  }
+  if(n==='redstone_wire' || simIsRep(b) || simIsCmp(b) || simIsPlate(b)){
+    if(!below || !below.sturdy) return brk();
+    return;
+  }
+  if(simIsTorch(b) || /^(soul_)?torch$/.test(n) || n==='lever' || simIsButton(b)){
+    const a = simGet(...simAdd(p, simAttach(b)));
+    if(!a || a.k==='air' || a.fluid || a.repl) return brk();
+  }
+}
+
+/* ---------------- fluids ---------------- */
+function simFl(b){
+  if(!b || !b.fluid) return null;
+  const d = b.st.liquid_depth|0;
+  return {f:b.fluid, src:d===0, fall:d>=8, amt: d===0 || d>=8 ? 8 : 8-d};
+}
+function simSetFluid(p, f, amt, fall){ return simSet(...p, f, {liquid_depth: (!fall && amt>=8) ? 0 : fall ? 8 : 8-amt}); }
+// can fluid f move into block b (replacing it)?
+function simFlowable(b, f){ return !!b && !b.fluid && (b.k==='air' || b.repl); }
+function simIsHole(p, f){
+  const b = simGet(...p); if(!b) return false;
+  if(b.fluid===f) return true;
+  return simFlowable(b, f);
+}
+function simNewFluid(p, f){
+  const drop = f==='water' ? 1 : 2;
+  let maxA = 0, srcs = 0;
+  for(const d of SIM_HZ){
+    const nf = simFl(simGet(...simAdd(p,d)));
+    if(nf && nf.f===f){ if(nf.src) srcs++; maxA = Math.max(maxA, nf.amt); }
+  }
+  if(f==='water' && srcs>=2){
+    const bl = simGet(p[0],p[1]-1,p[2]), bf = simFl(bl);
+    if(bl && ((bl.k!=='air' && !bl.fluid && !bl.repl) || (bf && bf.f===f && bf.src))) return {amt:8, src:true, fall:false};
+  }
+  const af = simFl(simGet(p[0],p[1]+1,p[2]));
+  if(af && af.f===f) return {amt:8, fall:true, src:false};
+  const a = maxA - drop;
+  return a>0 ? {amt:a, fall:false, src:false} : null;
+}
+function simFlowInto(q, f, amt, fall, dir){
+  const b = simGet(...q); if(!b) return;
+  if(b.fluid && b.fluid!==f){
+    if(f==='lava' && dir===SIM_DOWN && b.fluid==='water') simSet(...q, 'stone');
+    return;
+  }
+  if(b.fluid===f){
+    const o = simFl(b); if(o.src) return;
+    if(fall ? (o.fall) : (o.fall || o.amt >= amt)) return;
+    simSetFluid(q, f, amt, fall); return;
+  }
+  if(!simFlowable(b, f)) return;
+  if(b.k!=='air') simBreak(q, true);
+  simSetFluid(q, f, amt, fall);
+}
+function simSlope(p, depth, from, f, maxD){
+  let best = 1000;
+  for(const d of SIM_HZ){
+    if(d===from) continue;
+    const q = simAdd(p,d), b = simGet(...q); if(!b) continue;
+    const bf = simFl(b);
+    if(!(simFlowable(b,f) || (bf && bf.f===f && !bf.src))) continue;
+    if(simIsHole([q[0],q[1]-1,q[2]], f)) return depth;
+    if(depth < maxD){ const j = simSlope(q, depth+1, simOpp(d), f, maxD); if(j<best) best = j; }
+  }
+  return best;
+}
+function simSpreadSides(p, f, cur){
+  const drop = f==='water' ? 1 : 2, maxD = f==='water' ? 4 : 2;
+  const a = cur.fall ? 7 : cur.amt - drop;
+  if(a<=0) return;
+  let best = 1000; const dist = {};
+  for(const d of SIM_HZ){
+    const q = simAdd(p,d), b = simGet(...q); if(!b) continue;
+    const bf = simFl(b);
+    if(!(simFlowable(b,f) || (bf && bf.f===f && !bf.src))) continue;
+    const v = simIsHole([q[0],q[1]-1,q[2]], f) ? 0 : simSlope(q, 1, simOpp(d), f, maxD);
+    dist[d] = v; if(v<best) best = v;
+  }
+  for(const d in dist) if(dist[d]===best) simFlowInto(simAdd(p,+d), f, a, false, +d);
+}
+function simFluidTick(i){
+  const p = simXYZ(i), b = simGet(...p), F = simFl(b);
+  if(!F) return;
+  let cur = F;
+  if(!F.src){
+    const nw = simNewFluid(p, F.f);
+    if(!nw){ simSet(...p,'air'); return; }
+    if(nw.amt!==F.amt || nw.fall!==F.fall || nw.src){ simSetFluid(p, F.f, nw.amt, nw.fall); cur = nw; }
+  }
+  const bp = [p[0],p[1]-1,p[2]], bl = simGet(...bp);
+  const blF = simFl(bl);
+  const canDown = bl && (simFlowable(bl, F.f) || (blF && blF.f===F.f && !blF.src) || (F.f==='lava' && blF && blF.f==='water'));
+  if(canDown){
+    simFlowInto(bp, F.f, 8, true, SIM_DOWN);
+    if(cur.src){ let n = 0; for(const d of SIM_HZ){ const nf = simFl(simGet(...simAdd(p,d))); if(nf && nf.f===F.f && nf.src) n++; } if(n>=3) simSpreadSides(p, F.f, cur); }
+  }else if(cur.src || !simIsHole(bp, F.f)){
+    simSpreadSides(p, F.f, cur);
+  }
+}
+function simLavaContact(p, b){
+  for(let d=0; d<6; d++){
+    if(d===SIM_DOWN) continue;
+    const q = simGet(...simAdd(p,d));
+    if(q && q.fluid==='water'){
+      simSet(...p, simFl(b).src ? 'obsidian' : 'cobblestone');
+      return;
+    }
+  }
+}
+function simSponge(p){
+  const seen = new Set([p.join()]); let q = [[...p,0]], n = 0;
+  while(q.length && n<65){
+    const [x,y,z,dist] = q.shift();
+    for(let d=0; d<6; d++){
+      const r = simAdd([x,y,z],d), k = r.join(); if(seen.has(k)) continue; seen.add(k);
+      const b = simGet(...r); if(!b || b.fluid!=='water') continue;
+      simSet(...r,'air'); n++;
+      if(dist<6) q.push([...r,dist+1]);
+    }
+  }
+  if(n) simSet(...p, 'wet_sponge');
+}
+
+/* ---------------- redstone ---------------- */
+function simWireConn(p, nocache){
+  const i = simIdx(...p), S = nocache ? null : SIM;
+  if(S && S.wc.has(i)) return S.wc.get(i);
+  const above = simGet(p[0],p[1]+1,p[2]), aboveSolid = !!above && above.cond;
+  const res = [0,0,0,0,0,0];
+  for(const d of SIM_HZ){
+    const q = simAdd(p,d), nb = simGet(...q);
+    if(simConnects(nb, d)) res[d] = 1;
+    else if(!aboveSolid && simIsWire(simGet(q[0],q[1]+1,q[2]))) res[d] = 2;
+    else if(nb && !nb.cond && simIsWire(simGet(q[0],q[1]-1,q[2]))) res[d] = 1;
+  }
+  let pts = SIM_HZ.filter(d=>res[d]);
+  if(pts.length===0) pts = SIM_HZ.slice();
+  else if(pts.length===1) pts.push(simOpp(pts[0]));
+  const out = {res, pts};
+  if(S) S.wc.set(i, out);
+  return out;
+}
+// does a wire connect toward neighbour block nb lying in direction d?
+function simConnects(nb, d){
+  if(!nb) return false;
+  const n = nb.n;
+  if(n==='redstone_wire') return true;
+  if(simIsTorch(nb) || n==='lever' || simIsButton(nb) || simIsPlate(nb) || n==='redstone_block' || n==='daylight_detector' || n==='daylight_detector_inverted' || n==='target' || simIsCmp(nb)) return true;
+  if(simIsRep(nb)){ const o = simRepOut(nb.st); return o===d || o===simOpp(d); }
+  if(n==='observer') return simFacing(nb.st)===d;
+  return false;
+}
+function simWirePow(b){ return b.st.redstone_signal|0; }
+// power that block b at position q sends toward direction dir (out of q)
+function simSrcInto(b, q, dir){
+  if(!b || b.k==='air') return 0;
+  const n = b.n;
+  if(n==='redstone_block') return 15;
+  if(n==='lever') return simOn(b.st.open_bit) ? 15 : 0;
+  if(simIsButton(b)) return simOn(b.st.button_pressed_bit) ? 15 : 0;
+  if(simIsPlate(b)) return b.st.redstone_signal|0;
+  if(n==='daylight_detector') return 15;
+  if(n==='redstone_torch') return simTorchAttach(b.st)===dir ? 0 : 15;
+  if(n==='powered_repeater') return simRepOut(b.st)===dir ? 15 : 0;
+  if(simIsCmp(b)) return simRepOut(b.st)===dir ? (SIM.cmpOut.get(simIdx(...q))||0) : 0;
+  if(n==='observer') return simOn(b.st.powered_bit) && simOpp(simFacing(b.st))===dir ? 15 : 0;
+  return 0;
+}
+function simStrong(p){
+  let m = 0;
+  for(let d=0; d<6; d++){
+    const q = simAdd(p,d), b = simGet(...q); if(!b || b.k==='air') continue;
+    const into = simOpp(d);
+    const n = b.n;
+    if(n==='powered_repeater' && simRepOut(b.st)===into) m = 15;
+    else if(simIsCmp(b) && simRepOut(b.st)===into) m = Math.max(m, SIM.cmpOut.get(simIdx(...q))||0);
+    else if(n==='redstone_torch' && d===SIM_DOWN) m = 15;
+    else if((n==='lever' && simOn(b.st.open_bit)) || (simIsButton(b) && simOn(b.st.button_pressed_bit))){ if(simAttach(b)===into) m = 15; }
+    else if(simIsPlate(b) && d===SIM_UP) m = Math.max(m, b.st.redstone_signal|0);
+    else if(n==='observer' && simOn(b.st.powered_bit) && simOpp(simFacing(b.st))===into) m = 15;
+    if(m>=15) return 15;
+  }
+  return m;
+}
+function simWeak(p){
+  let m = 0;
+  for(let d=0; d<6; d++){
+    if(d===SIM_DOWN) continue;
+    const q = simAdd(p,d), b = simGet(...q); if(!simIsWire(b)) continue;
+    const pw = simWirePow(b); if(pw<=m) continue;
+    if(d===SIM_UP || simWireConn(q).pts.includes(simOpp(d))) m = pw;
+  }
+  return m;
+}
+function simBlockPower(p){ const b = simGet(...p); if(!b || !b.cond) return 0; return Math.max(simStrong(p), simWeak(p)); }
+function simMechPowered(p, exclude=-1){
+  for(let d=0; d<6; d++){
+    if(d===exclude) continue;
+    const q = simAdd(p,d), b = simGet(...q); if(!b || b.k==='air') continue;
+    const into = simOpp(d);
+    if(simSrcInto(b, q, into)>0) return true;
+    if(simIsWire(b)){ const pw = simWirePow(b); if(pw>0 && (d===SIM_UP || simWireConn(q).pts.includes(into))) return true; }
+    else if(b.cond && simBlockPower(q)>0) return true;
+  }
+  return false;
+}
+function simWireNeighbours(p){
+  const out = [], above = simGet(p[0],p[1]+1,p[2]), aboveSolid = !!above && above.cond;
+  for(const d of SIM_HZ){
+    const q = simAdd(p,d), nb = simGet(...q); if(!nb) continue;
+    if(simIsWire(nb)) out.push(q);
+    if(!aboveSolid && simIsWire(simGet(q[0],q[1]+1,q[2]))) out.push([q[0],q[1]+1,q[2]]);
+    if(!nb.cond && simIsWire(simGet(q[0],q[1]-1,q[2]))) out.push([q[0],q[1]-1,q[2]]);
+  }
+  return out;
+}
+function simSolveWires(){
+  const S = SIM, pow = new Map(), buckets = Array.from({length:16},()=>[]);
+  for(const i of S.wires){
+    const p = simXYZ(i); let s = 0;
+    for(let d=0; d<6; d++){
+      const q = simAdd(p,d), b = simGet(...q); if(!b || b.k==='air' || simIsWire(b)) continue;
+      s = Math.max(s, simSrcInto(b, q, simOpp(d)));
+      if(b.cond) s = Math.max(s, simStrong(q));
+      if(s>=15) break;
+    }
+    pow.set(i, s); if(s>0) buckets[s].push(i);
+  }
+  for(let lv=15; lv>=1; lv--){
+    for(const i of buckets[lv]){
+      if(pow.get(i)!==lv) continue;
+      for(const q of simWireNeighbours(simXYZ(i))){
+        const j = simIdx(...q);
+        if((pow.get(j)??0) < lv-1){ pow.set(j, lv-1); if(lv-1>0) buckets[lv-1].push(j); }
+      }
+    }
+  }
+  for(const [i,v] of pow){
+    const p = simXYZ(i), b = simGet(...p);
+    if(simIsWire(b) && simWirePow(b)!==v) simSetSt(p, b, {redstone_signal:v});
+  }
+}
+function simRepInput(p, b){
+  const out = simRepOut(b.st), back = simOpp(out), q = simAdd(p, back), nb = simGet(...q);
+  if(!nb) return 0;
+  if(simIsWire(nb)) return simWirePow(nb);
+  let v = simSrcInto(nb, q, out);
+  if(nb.cond) v = Math.max(v, simBlockPower(q));
+  return v;
+}
+function simCmpRear(p, b){
+  const out = simRepOut(b.st), back = simOpp(out), q = simAdd(p, back), nb = simGet(...q);
+  if(!nb) return 0;
+  if(simIsContainer(nb)) return simFullness(simIdx(...q), simSlots(nb));
+  let v = simRepInput(p, b);
+  if(nb.cond && v<15){ const q2 = simAdd(q, back), b2 = simGet(...q2); if(simIsContainer(b2)) v = Math.max(v, simFullness(simIdx(...q2), simSlots(b2))); }
+  return v;
+}
+function simSides(p, b, cmp){
+  const out = simRepOut(b.st); let m = 0;
+  for(const d of SIM_HZ){
+    if(d===out || d===simOpp(out)) continue;
+    const q = simAdd(p,d), nb = simGet(...q); if(!nb) continue;
+    const into = simOpp(d);
+    if(simIsRep(nb) || simIsCmp(nb)) m = Math.max(m, simSrcInto(nb, q, into));
+    else if(cmp && simIsWire(nb)) m = Math.max(m, simWirePow(nb));
+    else if(cmp && nb.n==='redstone_block') m = 15;
+  }
+  return m;
+}
+function simPend(i, delay, fn){ const S = SIM; if(S.pend.has(i)) return; S.pend.set(i, {due:S.rt+delay, fn}); }
+function simEvalComp(i){
+  const S = SIM, p = simXYZ(i), b = simGet(...p);
+  if(!b || b.k==='air') return;
+  const n = b.n;
+  if(simIsTorch(b)){
+    const a = simAdd(p, simTorchAttach(b.st)), ab = simGet(...a);
+    const inp = !!ab && (ab.n==='redstone_block' || (ab.cond && simBlockPower(a)>0));
+    const lit = n==='redstone_torch';
+    if(lit===inp) simPend(i, 1, ()=>{
+      const c = simGet(...p); if(!simIsTorch(c)) return;
+      const ab2 = simGet(...a), inp2 = !!ab2 && (ab2.n==='redstone_block' || (ab2.cond && simBlockPower(a)>0));
+      simSet(...p, inp2 ? 'unlit_redstone_torch' : 'redstone_torch', c.st);
+    });
+    return;
+  }
+  if(simIsRep(b)){
+    const locked = simSides(p, b, false)>0;
+    const inp = simRepInput(p, b)>0, pw = n==='powered_repeater';
+    if(!locked && inp!==pw){
+      const want = inp;
+      simPend(i, (b.st.repeater_delay|0)+1, ()=>{ const c = simGet(...p); if(simIsRep(c)) simSet(...p, want ? 'powered_repeater' : 'unpowered_repeater', c.st); });
+    }
+    return;
+  }
+  if(simIsCmp(b)){
+    const R = simCmpRear(p, b), Sd = simSides(p, b, true);
+    const sub = simOn(b.st.output_subtract_bit);
+    const out = sub ? Math.max(0, R-Sd) : (R>=Sd ? R : 0);
+    if(out !== (S.cmpOut.get(i)||0)) simPend(i, 1, ()=>{
+      S.cmpOut.set(i, out); const c = simGet(...p);
+      if(simIsCmp(c)) simSet(...p, out>0 ? 'powered_comparator' : 'unpowered_comparator', c.st);
+    });
+    return;
+  }
+  if(/redstone_lamp$/.test(n)){
+    const pw = simMechPowered(p), lit = n==='lit_redstone_lamp';
+    if(pw && !lit) simSet(...p, 'lit_redstone_lamp', b.st);
+    else if(!pw && lit) simPend(i, 2, ()=>{ if(!simMechPowered(p)){ const c = simGet(...p); if(c.n==='lit_redstone_lamp') simSet(...p,'redstone_lamp', c.st); } });
+    return;
+  }
+  if(/^(sticky_)?piston$/.test(n)){
+    const f = simFacing(b.st);
+    const pw = simMechPowered(p, f) || simMechPowered([p[0],p[1]+1,p[2]], SIM_DOWN);
+    if(pw !== simOn(b.st.extended)) simPend(i, 1, ()=> simPistonAct(p, pw));
+    return;
+  }
+  if(/_door$|trapdoor$|fence_gate$/.test(n)){
+    if(/_door$/.test(n) && simOn(b.st.upper_block_bit)) return;
+    let pw = simMechPowered(p);
+    const up = [p[0],p[1]+1,p[2]];
+    if(!pw && /_door$/.test(n)) pw = simMechPowered(up);
+    const last = S.lastPow.get(i);
+    if(last===pw) return;
+    S.lastPow.set(i, pw);
+    if(last===undefined && !pw) return;
+    if(simOn(b.st.open_bit)!==pw){
+      simSetSt(p, b, {open_bit:pw});
+      if(/_door$/.test(n)){ const ub = simGet(...up); if(ub && ub.n===n) simSetSt(up, ub, {open_bit:pw}); }
+    }
+    return;
+  }
+  if(n==='tnt'){ if(simMechPowered(p)) simPrimeTnt(p, 80); return; }
+  if(n==='note_block'){
+    const pw = simMechPowered(p), last = S.lastPow.get(i);
+    S.lastPow.set(i, pw);
+    if(pw && last===false) simPlayNote(b.st.note|0);
+    return;
+  }
+  if(n==='hopper'){ if(simMechPowered(p)) S.hopLock.add(i); else S.hopLock.delete(i); return; }
+  if(simIsPlate(b)){
+    const cnt = simEntitiesAt(p);
+    let sig = 0;
+    if(cnt>0) sig = /light_weighted/.test(n) ? Math.min(15,cnt) : /heavy_weighted/.test(n) ? Math.min(15, Math.ceil(cnt/10)) : 15;
+    const cur = b.st.redstone_signal|0;
+    if(sig>0){ S.plateLast.set(i, S.gt); if(sig!==cur) simSetSt(p, b, {redstone_signal:sig}); }
+    else if(cur>0 && S.gt - (S.plateLast.get(i)||0) >= 20) simSetSt(p, b, {redstone_signal:0});
+  }
+}
+var simActorCells = null;
+function simEntitiesAt(p){
+  const S = SIM; let n = 0;
+  for(const it of S.items) if(Math.floor(it.x)===p[0] && Math.floor(it.z)===p[2] && Math.abs(it.y-p[1])<0.6) n += it.count;
+  if(simActorCells && simActorCells.has(simIdx(...p))) n += simActorCells.get(simIdx(...p));
+  return n;
+}
+function simCollectActors(){
+  simActorCells = new Map();
+  try{
+    const o = structSrc.origin || [0,0,0], v = new THREE.Vector3();
+    const roots = [];
+    if(typeof allPlayers==='function') for(const pl of allPlayers()) if(pl.root && pl.root.visible!==false) roots.push(pl.root);
+    if(typeof mobs!=='undefined') for(const m of mobs) if(m.root) roots.push(m.root);
+    for(const r of roots){
+      r.getWorldPosition(v);
+      const x = Math.floor(v.x-o[0]), y = Math.floor(v.y-o[1]+0.1), z = Math.floor(v.z-o[2]);
+      if(simIn(x,y,z)){ const k = simIdx(x,y,z); simActorCells.set(k, (simActorCells.get(k)||0)+1); }
+    }
+  }catch(_){}
+}
+function simRedstoneTick(){
+  const S = SIM;
+  S.rt++;
+  for(const [i,pd] of [...S.pend]) if(pd.due<=S.rt){ S.pend.delete(i); try{ pd.fn(); }catch(e){ console.warn(e); } }
+  simProcessUpdates();
+  simCollectActors();
+  simSolveWires();
+  for(const i of [...S.comp]) simEvalComp(i);
+}
+
+/* ---------------- pistons ---------------- */
+function simPush(b){
+  // 'move' | 'destroy' | 'block'
+  if(!b || b.k==='air' || b.fluid) return 'air';
+  const n = b.n;
+  if(/^(obsidian|crying_obsidian|bedrock|reinforced_deepslate|end_portal_frame|end_gateway|piston_head|barrier)$/.test(n)) return 'block';
+  if(/^(sticky_)?piston$/.test(n) && simOn(b.st.extended)) return 'block';
+  if(/^(chest|trapped_chest|ender_chest|barrel|hopper|furnace|blast_furnace|smoker|dispenser|dropper|beacon|enchanting_table|jukebox|spawner|lectern|brewing_stand|respawn_anchor|bell|anvil|chipped_anvil|damaged_anvil)$/.test(n) || /sign$|banner$|shulker_box$/.test(n)) return 'block';
+  if(b.repl || /^(pumpkin|carved_pumpkin|jack_o_lantern|melon|melon_block|cactus|sugar_cane|reeds|bamboo|cobweb|cocoa|flower_pot|cake|dragon_egg|turtle_egg|scaffolding|lily_pad)$/.test(n) || /_leaves$|_door$|_bed$/.test(n)) return 'destroy';
+  return 'move';
+}
+function simSticky(b){ return !!b && (b.n==='slime' || b.n==='slime_block' || b.n==='honey_block'); }
+function simResolve(piston, d, ext){
+  const mv = ext ? d : simOpp(d), head = simAdd(piston, d);
+  const start = ext ? head : simAdd(piston, d, 2);
+  const key = q=> q.join();
+  const skip = new Set([key(piston)]); if(!ext) skip.add(key(head));
+  const move = [], destroy = [], seen = new Set();
+  const queue = [start];
+  while(queue.length){
+    const q = queue.shift(), k = key(q);
+    if(seen.has(k) || skip.has(k)) continue; seen.add(k);
+    if(!simIn(...q)) return null;
+    const b = simGet(...q), r = simPush(b);
+    if(r==='air') continue;
+    if(r==='destroy'){ if(ext || seen.size>1) destroy.push(q); continue; }
+    if(r==='block'){ if(!ext && k===key(start)) return {move:[],destroy:[]}; if(!ext) continue; return null; }
+    move.push(q);
+    if(move.length>12) return null;
+    const nx = simAdd(q, mv);
+    if(!simIn(...nx)) return null;
+    queue.push(nx);
+    if(simSticky(b)){
+      for(let dd=0; dd<6; dd++){
+        if(dd===mv) continue;
+        const s = simAdd(q, dd), sb = simGet(...s);
+        if(!sb || sb.k==='air' || sb.fluid) continue;
+        if(simSticky(sb) && sb.n!==b.n) continue;
+        if(simPush(sb)!=='move') continue;
+        queue.push(s);
+      }
+    }
+  }
+  return {move, destroy};
+}
+function simApplyMove(res, mv){
+  for(const q of res.destroy) simBreak(q, true);
+  const blocks = res.move.map(q=>{ const b = simGet(...q); return {q, n:b.n, st:b.st}; });
+  for(const m of blocks) simSet(...m.q, 'air');
+  for(const m of blocks) simSet(...simAdd(m.q, mv), m.n, m.st);
+}
+function simPistonAct(p, pw){
+  // pw = power seen when the move was triggered: a started move always finishes (1-tick pulses work)
+  const b = simGet(...p); if(!b || !/^(sticky_)?piston$/.test(b.n)) return;
+  const f = simFacing(b.st), sticky = b.n==='sticky_piston';
+  const ext = simOn(b.st.extended);
+  if(pw && !ext){
+    const res = simResolve(p, f, true); if(!res) return;
+    simApplyMove(res, f);
+    const head = simAdd(p, f);
+    simSet(...p, b.n, Object.assign({}, b.st, {extended:true}));
+    simSet(...head, 'piston_head', {facing:SIM_DIRN[f], sticky});
+    simPlayClick(0.5);
+  }else if(!pw && ext){
+    const head = simAdd(p, f), hb = simGet(...head);
+    if(hb && hb.n==='piston_head') simSet(...head, 'air');
+    simSet(...p, b.n, Object.assign({}, b.st, {extended:false}));
+    if(sticky){
+      const res = simResolve(p, f, false);
+      if(res && res.move.length) simApplyMove(res, simOpp(f));
+    }
+    simPlayClick(0.4);
+  }
+}
+
+/* ---------------- observers, buttons, tnt, notes ---------------- */
+function simScheduled(e){
+  const S = SIM, p = simXYZ(e.i), b = simGet(...p);
+  if(e.type==='f') return simFluidTick(e.i);
+  if(e.type==='o'){ if(b && b.n==='observer'){ simSetSt(p, b, {powered_bit:true}); simSchedule(e.i,'O',2); } return; }
+  if(e.type==='O'){ if(b && b.n==='observer') simSetSt(p, b, {powered_bit:false}); return; }
+  if(e.type==='b'){ if(simIsButton(b)) simSetSt(p, b, {button_pressed_bit:false}); return; }
+}
+function simPrimeTnt(p, fuse){
+  const S = SIM;
+  simSet(...p, 'air');
+  let mesh = null;
+  try{
+    const tex = simItemTexture('tnt');
+    mesh = new THREE.Mesh(new THREE.BoxGeometry(.98,.98,.98), new THREE.MeshBasicMaterial({map:tex||null, color:0xffffff}));
+    simItemsGroup().add(mesh);
+  }catch(_){}
+  S.tnt.push({x:p[0], y:p[1], z:p[2], fuse, mesh});
+}
+function simTntTick(){
+  const S = SIM;
+  for(const e of S.tnt){
+    if(e.dead) continue;
+    const below = simGet(e.x, e.y-1, e.z);
+    if(below && (below.k==='air' || below.fluid || below.repl) && e.y>0 && (S.gt%2===0)) e.y--;
+    if(--e.fuse > 0) continue;
+    e.dead = true;
+    if(e.mesh){ simItemGroup.remove(e.mesh); e.mesh.geometry.dispose(); e.mesh.material.dispose(); }
+    simExplode([e.x,e.y,e.z], 4);
+  }
+  if(S.tnt.some(e=>e.dead)) S.tnt = S.tnt.filter(e=>!e.dead);
+}
+function simExplode(c, r){
+  const here = simGet(...c);
+  simPlayBoom();
+  if(here && here.fluid) return;               // TNT in water does not break blocks
+  for(let x=-r; x<=r; x++) for(let y=-r; y<=r; y++) for(let z=-r; z<=r; z++){
+    const dd = Math.sqrt(x*x+y*y+z*z); if(dd > r - Math.random()*1.2) continue;
+    const q = [c[0]+x, c[1]+y, c[2]+z], b = simGet(...q);
+    if(!b || b.k==='air' || b.fluid) continue;
+    if(/^(obsidian|crying_obsidian|bedrock|reinforced_deepslate|end_portal_frame|barrier|ancient_debris|netherite_block|respawn_anchor|enchanting_table|anvil)$/.test(b.n)) continue;
+    if(b.n==='tnt'){ simPrimeTnt(q, 10+Math.floor(Math.random()*20)); continue; }
+    simBreak(q, Math.random()<0.3);
+  }
+  for(const it of SIM.items){ const dx = it.x-c[0]-.5, dy = it.y-c[1]-.5, dz = it.z-c[2]-.5, l = Math.hypot(dx,dy,dz); if(l<r*2 && l>0.01){ const k = (1-l/(r*2))*0.8; it.vx += dx/l*k; it.vy += dy/l*k+0.2; it.vz += dz/l*k; } }
+}
+function simAudio(){
+  const S = SIM; if(S.audio) return S.audio;
+  try{ S.audio = new (window.AudioContext||window.webkitAudioContext)(); }catch(_){ S.audio = null; }
+  return S.audio;
+}
+function simTone(freq, dur, type, vol){
+  const a = simAudio(); if(!a) return;
+  const o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.value = freq; g.gain.value = vol;
+  g.gain.exponentialRampToValueAtTime(0.0001, a.currentTime + dur);
+  o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + dur);
+}
+function simPlayNote(note){ simTone(185*Math.pow(2, note/12), 0.6, 'triangle', 0.18); }
+function simPlayClick(v){ simTone(140*v+60, 0.06, 'square', 0.04); }
+function simPlayBoom(){
+  const a = simAudio(); if(!a) return;
+  const len = a.sampleRate*0.8, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+  for(let i=0;i<len;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/len, 3);
+  const s = a.createBufferSource(), g = a.createGain(); g.gain.value = 0.35; s.buffer = buf; s.connect(g); g.connect(a.destination); s.start();
+}
+
+/* ---------------- random ticks: farms ---------------- */
+function simHydrated(p){
+  for(let dx=-4; dx<=4; dx++) for(let dz=-4; dz<=4; dz++) for(let dy=0; dy<=1; dy++){
+    const b = simGet(p[0]+dx, p[1]+dy, p[2]+dz); if(b && b.fluid==='water') return true;
+  }
+  return false;
+}
+function simCropChance(p){
+  const below = simGet(p[0],p[1]-1,p[2]);
+  let f = below && below.n==='farmland' ? ((below.st.moisturized_amount|0)>0 ? 3 : 1) : 0;
+  for(let dx=-1; dx<=1; dx++) for(let dz=-1; dz<=1; dz++){
+    if(!dx && !dz) continue;
+    const b = simGet(p[0]+dx,p[1]-1,p[2]+dz);
+    if(b && b.n==='farmland') f += (b.st.moisturized_amount|0)>0 ? 0.75 : 0.25;
+  }
+  return f>0 ? 1/(Math.floor(25/f)+1) : 0;
+}
+function simRandomTick(i){
+  const p = simXYZ(i), b = simGet(...p); if(!b) return;
+  const n = b.n;
+  if(SIM_CROPS.test(n) || SIM_STEMS.test(n)){
+    const g = b.st.growth|0;
+    if(g<7){ if(Math.random() < simCropChance(p)) simSetSt(p, b, {growth:g+1}); return; }
+    if(SIM_STEMS.test(n)){
+      const fruit = n==='pumpkin_stem' ? 'pumpkin' : 'melon';
+      const d = SIM_HZ[Math.floor(Math.random()*4)], q = simAdd(p,d), qb = simGet(...q), soil = simGet(q[0],q[1]-1,q[2]);
+      if(qb && qb.k==='air' && soil && /^(farmland|dirt|grass_block|coarse_dirt|podzol|rooted_dirt|mud|moss_block)$/.test(soil.n)){
+        simSet(...q, fruit);
+        simSet(...p, 'attached_'+n, {facing_direction:[5,4,1,1,3,2][d]});
+      }
+    }
+    return;
+  }
+  if(n==='sugar_cane' || n==='reeds' || n==='cactus'){
+    const above = simGet(p[0],p[1]+1,p[2]);
+    if(!above || above.k!=='air') return;
+    let h = 1; while(h<3){ const q = simGet(p[0],p[1]-h,p[2]); if(q && q.n===n) h++; else break; }
+    if(h>=3) return;
+    const age = b.st.age|0;
+    if(age>=15){ simSet(p[0],p[1]+1,p[2], n, {age:0}); simSetSt(p, b, {age:0}); }
+    else simSetSt(p, b, {age:age+1});
+    return;
+  }
+  if(n==='farmland'){
+    const m = b.st.moisturized_amount|0;
+    if(simHydrated(p)){ if(m<7) simSetSt(p, b, {moisturized_amount:7}); }
+    else if(m>0) simSetSt(p, b, {moisturized_amount:m-1});
+    else { const a = simGet(p[0],p[1]+1,p[2]); if(!a || !(SIM_CROPS.test(a.n) || SIM_STEMS.test(a.n) || /^attached_/.test(a.n))) simSet(...p, 'dirt'); }
+  }
+}
+function simRandomTicks(){
+  const S = SIM, pr = S.rts/4096;
+  for(const i of [...S.tickers]) if(Math.random() < pr) simRandomTick(i);
+  if(S.gt % 20 === 0){                           // farmland reacts to water quickly (looks like Java after a few seconds)
+    for(const i of [...S.tickers]){
+      const p = simXYZ(i), b = simGet(...p);
+      if(b && b.n==='farmland' && (b.st.moisturized_amount|0)<7 && simHydrated(p)) simSetSt(p, b, {moisturized_amount:7});
+    }
+  }
+}
+
+/* ---------------- main loop ---------------- */
+function simGameTick(){
+  const S = SIM;
+  S.gt++;
+  const due = [];
+  for(const [k,e] of S.sched) if(e.t<=S.gt){ due.push(e); S.sched.delete(k); }
+  due.sort((a,b)=>a.t-b.t);
+  for(const e of due) simScheduled(e);
+  simProcessUpdates();
+  simRandomTicks();
+  simProcessUpdates();
+  simItemsTick();
+  simHopperTick();
+  simTntTick();
+  if(S.gt % 2 === 0){ simRedstoneTick(); simProcessUpdates(); }
+}
+function simRebuild(){
+  const S = SIM;
+  S.dirtyMesh = false; S.lastBuild = performance.now();
+  window.__simQuiet = true;
+  try{ rebuildStructure(); }finally{ window.__simQuiet = false; }
+}
+function simLoop(){
+  const S = SIM; if(!S || !S.on || !structSrc) return;
+  const t0 = performance.now();
+  for(let k=0; k<S.speed; k++){ simGameTick(); if(performance.now()-t0 > 35) break; }
+  if(S.dirtyMesh && performance.now()-S.lastBuild > 90) simRebuild();
+  simItemsDraw();
+  if(S.gt % 20 === 0) simUpdateInfo();
+  if(S.gt % 400 === 0 && typeof scheduleAutosave==='function') scheduleAutosave();
+}
+function simStart(){
+  const S = simInit();
+  if(!structSrc) ensureBuildPlot(16);
+  if(S.on) return;
+  S.on = true;
+  S.snap = {layer:structSrc.layer.slice(), pal:JSON.parse(JSON.stringify(structSrc.pal)), size:structSrc.size.slice(), origin:(structSrc.origin||[0,0,0]).slice()};
+  simRescan(); simWakeFluids();
+  S.timer = setInterval(simLoop, 50);
+  simUpdateUI();
+}
+function simStop(){
+  const S = simInit();
+  if(!S.on) return;
+  S.on = false; clearInterval(S.timer); S.timer = null;
+  if(S.dirtyMesh) simRebuild();
+  if(typeof scheduleAutosave==='function') scheduleAutosave();
+  simUpdateUI();
+}
+function simClearDynamic(){
+  const S = simInit();
+  for(const it of S.items) simRemoveItem(it);
+  for(const e of S.tnt) if(e.mesh){ simItemGroup.remove(e.mesh); e.mesh.geometry.dispose(); e.mesh.material.dispose(); }
+  S.items = []; S.tnt = []; S.sched.clear(); S.pend.clear(); S.inv.clear(); S.cmpOut.clear(); S.lastPow.clear(); S.hopLock.clear(); S.hopCd.clear(); S.upd = [];
+}
+function simReset(){
+  const S = simInit();
+  if(!S.snap){ toast('Nothing to reset: start the simulation first'); return; }
+  structSrc.layer = S.snap.layer.slice(); structSrc.pal = JSON.parse(JSON.stringify(S.snap.pal));
+  structSrc.size = S.snap.size.slice(); structSrc.origin = S.snap.origin.slice();
+  simClearDynamic();
+  simRescan(); simWakeFluids();
+  rebuildBuild();
+  toast('World reset to when the simulation started');
+}
+function simWakeFluids(){
+  const S = SIM, L = structSrc.layer;
+  for(let i=0;i<L.length;i++){ if(L[i]<0) continue; const e = simPalInfo(L[i]); if(e.fluid) S.upd.push(i); }
+}
+// Called by rebuildBuild after the user edited blocks.
+function simOnEdit(){
+  const S = SIM; if(!S || !structSrc) return;
+  const so = S.size, oo = S.origin;
+  const ns = structSrc.size, no = structSrc.origin || [0,0,0];
+  if(so && (so[0]!==ns[0] || so[1]!==ns[1] || so[2]!==ns[2] || oo[0]!==no[0] || oo[1]!==no[1] || oo[2]!==no[2])){
+    // the plot grew: re-key per-cell memory by position
+    const sh = [oo[0]-no[0], oo[1]-no[1], oo[2]-no[2]];
+    const remap = m=>{ const out = new Map(); for(const [i,v] of m){ const yz = so[1]*so[2], x = Math.floor(i/yz)+sh[0], y = Math.floor(i/so[2])%so[1]+sh[1], z = i%so[2]+sh[2]; out.set((x*ns[1]+y)*ns[2]+z, v); } return out; };
+    S.inv = remap(S.inv); S.cmpOut = remap(S.cmpOut); S.lastPow = new Map(); S.hopCd.clear(); S.hopLock.clear();
+    S.sched.clear(); S.pend.clear();
+    for(const it of S.items){ it.x += sh[0]; it.y += sh[1]; it.z += sh[2]; }
+    for(const e of S.tnt){ e.x += sh[0]; e.y += sh[1]; e.z += sh[2]; }
+  }
+  simRescan();
+  if(S.on){ simWakeFluids(); for(const i of S.comp) S.upd.push(i); for(const i of S.tickers) S.upd.push(i); for(const i of S.wires) S.upd.push(i); }
+}
+
+/* ---------------- placing & using blocks ---------------- */
+function simCamDir(cell, vertical){
+  // direction from the block toward the camera, as a cull index
+  const o = structSrc && structSrc.origin || [0,0,0];
+  const dx = camera.position.x - (cell[0]+(o[0]||0)+.5), dy = camera.position.y - (cell[1]+(o[1]||0)+.5), dz = camera.position.z - (cell[2]+(o[2]||0)+.5);
+  const h = Math.hypot(dx,dz);
+  if(vertical && Math.abs(dy) > h*1.2) return dy>0 ? SIM_UP : SIM_DOWN;
+  return Math.abs(dx)>Math.abs(dz) ? (dx>0?0:1) : (dz>0?4:5);
+}
+function simNormalDir(nrm){
+  if(!nrm) return SIM_UP;
+  const [x,y,z] = nrm, ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  if(ay>=ax && ay>=az) return y>0 ? SIM_UP : SIM_DOWN;
+  return ax>=az ? (x>0?0:1) : (z>0?4:5);
+}
+const SIM_FD_OF = [5,4,1,0,3,2];        // cull index -> Bedrock facing_direction (E5 W4 U1 D0 S3 N2)
+const SIM_BDIR_OF = {4:0, 1:1, 5:2, 0:3}; // cull index -> Bedrock direction (S0 W1 N2 E3)
+// Returns {name, states} for blocks the simulation knows, else null.
+function simPlace(name, nrm, cell){
+  const nd = simNormalDir(nrm);
+  const away = simOpp(simCamDir(cell,false));          // where the player looks
+  if(name==='redstone_wire' || name==='redstone') return {name:'redstone_wire', states:{redstone_signal:0}};
+  if(name==='repeater' || /^(un)?powered_repeater$/.test(name)) return {name:'unpowered_repeater', states:{direction:SIM_BDIR_OF[away], repeater_delay:0}};
+  if(name==='comparator' || /^(un)?powered_comparator$/.test(name)) return {name:'unpowered_comparator', states:{direction:SIM_BDIR_OF[away], output_subtract_bit:false}};
+  if(/^(redstone_|soul_)?torch$/.test(name)) return {name, states:{torch_facing_direction: (nd===SIM_UP || nd===SIM_DOWN) ? 'top' : SIM_DIRN[nd]}};
+  if(name==='lever') return {name, states:{facing_direction:SIM_FD_OF[nd], open_bit:false}};
+  if(/_button$/.test(name)) return {name, states:{facing_direction:SIM_FD_OF[nd], button_pressed_bit:false}};
+  if(/pressure_plate$/.test(name)) return {name, states:{redstone_signal:0}};
+  if(name==='water' || name==='lava') return {name, states:{liquid_depth:0}};
+  if(name==='piston' || name==='sticky_piston') return {name, states:{facing:SIM_DIRN[simCamDir(cell,true)], extended:false}};
+  if(name==='observer') return {name, states:{facing:SIM_DIRN[simCamDir(cell,true)], powered_bit:false}};
+  if(name==='hopper') return {name, states:{facing_direction: (nd===SIM_UP || nd===SIM_DOWN) ? 0 : SIM_FD_OF[simOpp(nd)]}};
+  if(name==='farmland') return {name, states:{moisturized_amount:0}};
+  if(SIM_CROPS.test(name) || SIM_STEMS.test(name)){
+    // planting tills the ground below, like using a hoe first
+    const b = structSrc && simGet(cell[0],cell[1]-1,cell[2]);
+    if(b && /^(grass_block|dirt|dirt_path|coarse_dirt|rooted_dirt)$/.test(b.n)) setBlockAt(cell[0],cell[1]-1,cell[2],'farmland',{moisturized_amount:0});
+    return {name, states:{growth:0}};
+  }
+  if(name==='sugar_cane' || name==='cactus') return {name, states:{age:0}};
+  if(name==='note_block') return {name, states:{note:0}};
+  if(name==='redstone_lamp' || name==='tnt' || name==='daylight_detector') return {name, states:{}};
+  return null;
+}
+// Called after a placement (sponge soaks up water right away).
+function simAfterPlace(name, cell){
+  if(name==='sponge' && structSrc){ simInit(); simSponge(cell); }
+}
+var SIM_USABLE = /^lever$|_button$|^(un)?powered_repeater$|^(un)?powered_comparator$|_door$|trapdoor$|fence_gate$|^note_block$|^daylight_detector(_inverted)?$|^tnt$|^(chest|trapped_chest|barrel|hopper)$/;
+function simTryUse(t){
+  if(!t || !t.erase || !structSrc) return false;
+  const p = t.erase, b = simGet(...p);
+  if(!b || !SIM_USABLE.test(b.n)) return false;
+  simInit();
+  const n = b.n;
+  if(n==='lever'){ simSetSt(p, b, {open_bit:!simOn(b.st.open_bit)}); simPlayClick(0.6); }
+  else if(/_button$/.test(n)){ simSetSt(p, b, {button_pressed_bit:true}); simSchedule(simIdx(...p), 'b', /stone|blackstone/.test(n) ? 20 : 30); simPlayClick(0.7); }
+  else if(/repeater$/.test(n)){ const dl = ((b.st.repeater_delay|0)+1)%4; simSetSt(p, b, {repeater_delay:dl}); toast('Repeater delay: '+(dl+1)+' tick'+(dl?'s':'')); }
+  else if(/comparator$/.test(n)){ const s = !simOn(b.st.output_subtract_bit); simSetSt(p, b, {output_subtract_bit:s}); toast('Comparator: '+(s?'subtract':'compare')+' mode'); }
+  else if(/_door$/.test(n)){
+    if(/^iron_/.test(n)){ toast('Iron doors only open with redstone'); return true; }
+    const o = !simOn(b.st.open_bit);
+    simSetSt(p, b, {open_bit:o});
+    const q = simAdd(p, simOn(b.st.upper_block_bit) ? SIM_DOWN : SIM_UP), qb = simGet(...q);
+    if(qb && qb.n===n) simSetSt(q, qb, {open_bit:o});
+  }
+  else if(/trapdoor$|fence_gate$/.test(n)){
+    if(/^iron_/.test(n)){ toast('Iron trapdoors only open with redstone'); return true; }
+    simSetSt(p, b, {open_bit:!simOn(b.st.open_bit)});
+  }
+  else if(n==='note_block'){ const nt = ((b.st.note|0)+1)%25; simSetSt(p, b, {note:nt}); simPlayNote(nt); }
+  else if(/^daylight_detector/.test(n)){ simSet(...p, n==='daylight_detector' ? 'daylight_detector_inverted' : 'daylight_detector', b.st); }
+  else if(n==='tnt'){ simPrimeTnt(p, 80); if(!SIM.on) simStart(); }
+  else{
+    const inv = SIM.inv.get(simIdx(...p));
+    const list = inv && inv.size ? [...inv].map(([id,c])=>id.replace(/_/g,' ')+' ×'+c).join(', ') : 'empty';
+    toast(n.replace(/_/g,' ')+': '+list);
+    return true;
+  }
+  rebuildBuild();
+  return true;
+}
+// R in build mode turns the block under the cursor.
+function simRotateAt(t){
+  if(!t || !t.erase || !structSrc) return false;
+  const p = t.erase, b = simGet(...p); if(!b) return false;
+  simInit();
+  if(simIsRep(b) || simIsCmp(b)) simSetSt(p, b, {direction:((b.st.direction|0)+1)%4});
+  else if(/^(sticky_)?piston$|^observer$/.test(b.n)){ if(simOn(b.st.extended)) return false; simSetSt(p, b, {facing:SIM_DIRN[(simFacing(b.st)+1)%6]}); }
+  else if(b.n==='hopper'){ const seq = [0,2,5,3,4]; simSetSt(p, b, {facing_direction:seq[(seq.indexOf(b.st.facing_direction|0)+1)%seq.length]}); }
+  else if(/_stairs$/.test(b.n)) simSetSt(p, b, {weirdo_direction:((b.st.weirdo_direction|0)+1)%4});
+  else if(b.st.direction!==undefined) simSetSt(p, b, {direction:((b.st.direction|0)+1)%4});
+  else return false;
+  rebuildBuild();
+  return true;
+}
+
+/* ---------------- rendering hooks ---------------- */
+function simWireTint(pw){
+  const f = pw/15;
+  const r = f*0.6 + (f>0 ? 0.4 : 0.3), g = Math.max(0, Math.min(1, f*f*0.7-0.5)), b = Math.max(0, Math.min(1, f*f*0.6-0.7));
+  return (Math.round(r*255)<<16) | (Math.round(g*255)<<8) | Math.round(b*255);
+}
+// rotate a box (1/16 units) a quarter turn q times around Y: north -> east -> south -> west
+function simRotY(b, q){
+  let [x0,y0,z0,x1,y1,z1] = b;
+  for(let i=0;i<(q&3);i++){ [x0,z0,x1,z1] = [16-z1, x0, 16-z0, x1]; }
+  return [Math.min(x0,x1),y0,Math.min(z0,z1),Math.max(x0,x1),y1,Math.max(z0,z1)];
+}
+// box defined for "attached below" moved to the attachment side a (cull index)
+function simToAttach(b, a){
+  const T = ([x,y,z])=> a===SIM_DOWN ? [x,y,z] : a===SIM_UP ? [x,16-y,z] : a===5 ? [x,z,y] : a===4 ? [x,z,16-y] : a===1 ? [y,z,x] : [16-y,z,x];
+  const p = T(b.slice(0,3)), q = T(b.slice(3));
+  return [Math.min(p[0],q[0]),Math.min(p[1],q[1]),Math.min(p[2],q[2]),Math.max(p[0],q[0]),Math.max(p[1],q[1]),Math.max(p[2],q[2])];
+}
+// box along facing d: depth a0..a1 measured from the back, cross-section c0..c1
+function simDirBox(d, a0, a1, c0, c1){
+  switch(d){
+    case 2: return [c0,a0,c0,c1,a1,c1];
+    case 3: return [c0,16-a1,c0,c1,16-a0,c1];
+    case 0: return [a0,c0,c0,a1,c1,c1];
+    case 1: return [16-a1,c0,c0,16-a0,c1,c1];
+    case 4: return [c0,c0,a0,c1,c1,a1];
+    default: return [c0,c0,16-a1,c1,c1,16-a0];
+  }
+}
+function simFaces6(front, back, side, d, topSide){
+  const f = [side,side,topSide||side,topSide||side,side,side];
+  f[d] = front; f[simOpp(d)] = back;
+  return f;
+}
+// Shape hook, called from shapeOf with normalised state names. Return null for "not mine".
+function simShapeOf(n, st, color){
+  const on = simOn;
+  if(n==='redstone_wire') return {k:'wire', color, power:st.redstone_signal|0};
+  if(/^(flowing_)?(water|lava)$/.test(n)){
+    const d = st.liquid_depth|0, f = /water/.test(n) ? 'water' : 'lava';
+    return {k:'fluid', f, color, amt: d===0 || d>=8 ? 8 : 8-d, fall: d>=8, src: d===0};
+  }
+  if(/^(un)?powered_repeater$/.test(n) || /^(un)?powered_comparator$/.test(n)){
+    const rep = /repeater/.test(n), lit = /^powered/.test(n);
+    const q = [2,3,0,1][(st.direction|0)&3];          // output S,W,N,E -> quarter turns from north
+    const tor = lit ? ['redstone_torch'] : ['redstone_torch_off','redstone_torch'];
+    const top = rep ? (lit ? ['repeater_on','repeater'] : ['repeater']) : (lit ? ['comparator_on','comparator'] : ['comparator']);
+    const parts = [{box:[0,0,0,16,2,16], tex:{t:top, s:['smooth_stone'], b:['smooth_stone']}, rot:q}];
+    const torch = (x,z,h,litT)=>{ const bx = simRotY([x,2,z,x+2,2+h,z+2], q); return {box:bx, tex:litT ? ['redstone_torch'] : ['redstone_torch_off','redstone_torch'], uvOff:[0,-3/16], uvShift:[7-bx[0], 7-bx[2]]}; };
+    if(rep){
+      parts.push(torch(7,2,5,lit));
+      const dz = 6 + 2*(st.repeater_delay|0);
+      parts.push(torch(7,dz,5,lit));
+    }else{
+      parts.push(torch(3,11,5,lit), torch(11,11,5,lit));
+      parts.push(torch(7,2,on(st.output_subtract_bit)?4:3, on(st.output_subtract_bit)));
+    }
+    void tor;
+    return {k:'parts', color, parts};
+  }
+  if(n==='lever'){
+    const a = simFdAttach(st), o = on(st.open_bit);
+    const parts = [
+      {box:simToAttach([5,0,4,11,3,12], a), tex:['cobblestone']},
+      {box:simToAttach([7,3,o?6:8,9,7,o?8:10], a), tex:['lever']},
+      {box:simToAttach([7,7,o?5:9,9,11,o?7:11], a), tex:['lever']}
+    ];
+    return {k:'parts', color, parts};
+  }
+  if(/_button$/.test(n)){
+    const fd = st.facing_direction|0, dp = on(st.button_pressed_bit) ? 1 : 2;
+    const a = simFdAttach(st);
+    return {k:'multi', color, boxes:[simToAttach([5,0,6,11,dp,10], a)]};
+  }
+  if(/pressure_plate$/.test(n)) return {k:'multi', color, boxes:[[1,0,1,15,(st.redstone_signal|0)>0?0.5:1,15]]};
+  if(/^(sticky_)?piston$/.test(n)){
+    const d = simFacing(st), sticky = n==='sticky_piston';
+    const top = sticky ? ['piston_top_sticky','piston_top'] : ['piston_top','piston_top_normal'];
+    if(!on(st.extended)) return {k:'parts', color, parts:[{box:[0,0,0,16,16,16], tex:simFaces6(top, ['piston_bottom'], ['piston_side'], d)}]};
+    return {k:'parts', color, parts:[{box:simDirBox(d,0,12,0,16), tex:simFaces6(['piston_inner'], ['piston_bottom'], ['piston_side'], d)}]};
+  }
+  if(n==='piston_head'){
+    const d = simFacing(st), sticky = on(st.sticky);
+    const top = sticky ? ['piston_top_sticky','piston_top'] : ['piston_top','piston_top_normal'];
+    return {k:'parts', color, parts:[
+      {box:simDirBox(d,12,16,0,16), tex:simFaces6(top, ['piston_top','piston_top_normal'], ['piston_side'], d)},
+      {box:simDirBox(d,-4,12,6,10), tex:['piston_side']}
+    ]};
+  }
+  if(n==='observer'){
+    const d = simFacing(st), pw = on(st.powered_bit);
+    const vert = d===SIM_UP || d===SIM_DOWN;
+    return {k:'parts', color, parts:[{box:[0,0,0,16,16,16], tex:simFaces6(['observer_front'], pw ? ['observer_back_on','observer_back_lit','observer_back'] : ['observer_back'], vert ? ['observer_top'] : ['observer_side'], d, vert ? null : ['observer_top'])}]};
+  }
+  if(n==='hopper'){
+    const fd = st.facing_direction|0;
+    const spout = {2:[6,4,0,10,8,4], 3:[6,4,12,10,8,16], 4:[0,4,6,4,8,10], 5:[12,4,6,16,8,10]}[fd] || [6,0,6,10,4,10];
+    return {k:'multi', color, boxes:[[0,10,0,16,16,16],[4,4,4,12,10,12],spout]};
+  }
+  if(n==='farmland') return {k:'box', color, box:[0,0,0,16,15,16], texName:(st.moisturized_amount|0)>0 ? 'farmland_moist' : 'farmland'};
+  if(SIM_CROPS.test(n)){
+    const g = Math.max(0, Math.min(7, st.growth|0));
+    const s4 = Math.min(3, g>>1);
+    const tex = n==='wheat' ? ['wheat_stage'+g, 'wheat_stage_'+g] : n==='beetroots' ? ['beetroots_stage'+s4,'beetroots_stage_'+s4] : [n+'_stage'+s4, n+'_stage_'+s4];
+    return {k:'crop', color, tex, hash:true, h:1, cy:-1/16};
+  }
+  if(SIM_STEMS.test(n)){
+    const g = Math.max(0, Math.min(7, st.growth|0));
+    const tint = [0x00ff00,0x20f708,0x40ef10,0x60e718,0x80df20,0xa0d728,0xc0cf30,0xe0c738][g];
+    return {k:'crop', color, tex:[n, n.replace('_stem','_stem_disconnected'), 'stem_straight'], hash:false, h:(g+1)*2/16, tint};
+  }
+  if(/^attached_(pumpkin|melon)_stem$/.test(n)){
+    const base = n.replace(/^attached_/,'');
+    return {k:'crop', color, tex:[n, base+'_connected', base.replace('_stem','_stem_connected'), 'stem_bent'], hash:false, h:10/16, tint:0xe0c738};
+  }
+  if(n==='lit_redstone_lamp') return {k:'full', color, texName:'lit_redstone_lamp', trans:false};
+  if(n==='daylight_detector_inverted') return {k:'box', color, box:[0,0,0,16,6,16], texName:'daylight_detector_inverted'};
+  return null;
+}
+// Atlas hook: give every face of the sim shapes an atlas cell.
+function simAtlas(s, cellFor){
+  const pick = l=> cellFor(Array.isArray(l) ? l : [l]) || {cell:0, tint:0x9a9a9a};
+  if(s.k==='parts'){
+    for(const p of s.parts){
+      const t = p.tex; let cells;
+      if(Array.isArray(t) && Array.isArray(t[0])) cells = t.map(pick);
+      else if(Array.isArray(t)) { const c = pick(t); cells = [c,c,c,c,c,c]; }
+      else { const ct = pick(t.t), cs = pick(t.s), cb = pick(t.b); cells = [cs,cs,ct,cb,cs,cs]; }
+      p.cells = cells;
+    }
+  }else if(s.k==='wire'){
+    s.cDot = pick(['redstone_dust_dot','redstone_dust_cross']); s.cLine = pick(['redstone_dust_line0','redstone_dust_line']);
+  }else if(s.k==='crop'){
+    s.cell = pick(s.tex);
+  }else if(s.k==='fluid'){
+    s.cTop = pick(s.f==='water' ? ['water_still','water_still_grey','water'] : ['lava_still','lava']);
+    s.cSide = pick(s.f==='water' ? ['water_flow','water_flow_grey','water_still'] : ['lava_flow','lava_still']);
+  }
+}
+// One box with a cell per face. o = block origin, uv rotation (top/bottom) q quarter turns.
+function simBoxEmit(buf, x, y, z, box, cells, q, uvOff, mask, tint, uvShift){
+  const u = 1/16, a = [x+box[0]*u, y+box[1]*u, z+box[2]*u], b = [x+box[3]*u, y+box[4]*u, z+box[5]*u], o = [x,y,z];
+  for(const F of FACES){
+    if(mask && !mask[F.cull]) continue;
+    const c = cells[F.cull]; const cell = c ? c.cell : 0;
+    const pts = F.c(a,b);
+    const uvs = pts.map(pt=>{
+      let t = uvOf(F, uvShift ? [pt[0]+uvShift[0]/16, pt[1], pt[2]+uvShift[1]/16] : pt, o);
+      if(q && F.cull>=2 && F.cull<=3) for(let i=0;i<(q&3);i++) t = [t[1], 1-t[0]];
+      if(uvOff && F.cull!==2 && F.cull!==3) t = [t[0]+uvOff[0], t[1]+uvOff[1]];
+      return cellUV(cell, Math.min(1,Math.max(0,t[0])), Math.min(1,Math.max(0,t[1])));
+    });
+    pushQuad(buf, pts, F.n, tint ?? (c && c.tint) ?? 0xffffff, F.s, uvs);
+  }
+}
+var SIM_TOP_ONLY = [0,0,1,0,0,0];
+// Geometry hook, called from buildStructure for the sim shape kinds.
+function simEmit(s, C){
+  const {x,y,z} = C;
+  if(s.k==='parts'){
+    for(const p of s.parts) simBoxEmit(C.opaque, x,y,z, p.box, p.cells || [], p.rot||0, p.uvOff, null, p.tint, p.uvShift);
+    return;
+  }
+  if(s.k==='wire'){
+    const tint = simWireTint(s.power), dot = s.cDot || {cell:0}, line = s.cLine || {cell:0};
+    const P = [x,y,z];
+    let conn = {res:[0,0,0,0,0,0], pts:[]};
+    try{ conn = simWireConn(P, true); }catch(_){}
+    const H = 0.25;
+    const pts = conn.pts;
+    const straight = pts.length===2 && pts[0]===simOpp(pts[1]);
+    if(!straight || conn.res.every(v=>!v)) simBoxEmit(C.opaque, x,y,z, [0,0,0,16,H,16], [dot,dot,dot,dot,dot,dot], 0, null, SIM_TOP_ONLY, tint);
+    if(conn.res.some(v=>v)){
+      for(const d of pts){
+        const L = H+0.06, half = d===0 ? [8,0,0,16,L,16] : d===1 ? [0,0,0,8,L,16] : d===4 ? [0,0,8,16,L,16] : [0,0,0,16,L,8];
+        simBoxEmit(C.opaque, x,y,z, half, [line,line,line,line,line,line], (d===0||d===1)?1:0, null, SIM_TOP_ONLY, tint);
+      }
+    }
+    for(const d of SIM_HZ) if(conn.res[d]===2){
+      const wall = d===0 ? [15.75,0,0,16,16,16] : d===1 ? [0,0,0,0.25,16,16] : d===4 ? [0,0,15.75,16,16,16] : [0,0,0,16,16,0.25];
+      const m = [0,0,0,0,0,0]; m[simOpp(d)] = 1;
+      simBoxEmit(C.opaque, x,y,z, wall, [line,line,line,line,line,line], 0, null, m, tint);
+    }
+    return;
+  }
+  if(s.k==='crop'){
+    const cell = s.cell ? s.cell.cell : 0, h = s.h, yb = y + (s.cy||0), tint = s.tint ?? 0xffffff;
+    const quad = (x0,z0,x1,z1)=> pushQuad(C.plants, [[x0,yb,z0],[x1,yb,z1],[x1,yb+h,z1],[x0,yb+h,z0]], [0.7,0,0.7], tint, 1,
+      [cellUV(cell,0,1),cellUV(cell,1,1),cellUV(cell,1,1-h),cellUV(cell,0,1-h)]);
+    if(s.hash){ for(const k of [.25,.75]){ quad(x+k,z,x+k,z+1); quad(x,z+k,x+1,z+k); } }
+    else { quad(x+.15,z+.15,x+.85,z+.85); quad(x+.15,z+.85,x+.85,z+.15); }
+    return;
+  }
+  if(s.k==='fluid'){
+    const same = (dx,dy,dz)=>{ const o = C.sh(dx,dy,dz); return !!o && o.k==='fluid' && o.f===s.f; };
+    const solid = (dx,dy,dz)=>{ const o = C.sh(dx,dy,dz); return !!o && o.k==='full' && !o.trans; };
+    const hOf = (dx,dz)=>{ const o = C.sh(dx,0,dz); return o.amt/9; };
+    const corner = (cx,cz)=>{
+      let sum = 0, w = 0;
+      for(const dx of [cx-1,cx]) for(const dz of [cz-1,cz]){
+        if(same(dx,0,dz)){
+          if(same(dx,1,dz)) return 1;
+          const hh = hOf(dx,dz);
+          if(hh>=0.8){ sum += hh*10; w += 10; } else { sum += hh; w++; }
+        }else if(!solid(dx,0,dz)) w++;
+      }
+      return w ? sum/w : 0;
+    };
+    const top = same(0,1,0);
+    const hc = top ? [[1,1],[1,1]] : [[corner(0,0),corner(0,1)],[corner(1,0),corner(1,1)]];
+    const H = (px,pz)=> hc[px-x>0.5?1:0][pz-z>0.5?1:0];
+    const buf = s.f==='water' ? C.water : C.lava;
+    const tint = s.f==='water' ? 0x3f76e4 : 0xffffff;
+    const a = [x,y,z], b = [x+1,y+1,z+1];
+    for(const F of FACES){
+      const d = F.cull, v = SIMD[d];
+      if(same(v[0],v[1],v[2])) continue;
+      if(d!==SIM_UP && solid(v[0],v[1],v[2])) continue;
+      if(d===SIM_UP && top) continue;
+      const pts = F.c(a,b).map(p=> p[1]>y+0.5 ? [p[0], y + H(p[0],p[2]) - (d===SIM_UP?0.001:0), p[2]] : p);
+      const cc = d===SIM_UP || d===SIM_DOWN ? s.cTop : s.cSide, cell = cc ? cc.cell : 0;
+      const uvs = pts.map(p=>{ const t = uvOf(F, p, a); return cellUV(cell, Math.min(1,Math.max(0,t[0])), Math.min(1,Math.max(0,t[1]))); });
+      pushQuad(buf, pts, F.n, tint, F.s, uvs);
+    }
+  }
+}
+
+/* ---------------- UI ---------------- */
+function simUpdateUI(){
+  const S = simInit(), b = $('simToggle');
+  if(b){ b.textContent = S.on ? '⏸ Pause' : '▶ Simulate'; b.classList.toggle('on', S.on); }
+  simUpdateInfo();
+}
+function simUpdateInfo(){
+  const el = $('simInfo'); if(!el) return;
+  const S = SIM; if(!S){ el.textContent = ''; return; }
+  const parts = [];
+  if(S.on) parts.push('Tick '+S.gt);
+  if(S.items.length) parts.push(S.items.length+' item'+(S.items.length>1?'s':'')+' on the ground');
+  const tot = new Map();
+  for(const [i,inv] of S.inv){ for(const [id,c] of inv) tot.set(id,(tot.get(id)||0)+c); }
+  if(tot.size) parts.push('Collected: '+[...tot].map(([id,c])=>id.replace(/_/g,' ')+' ×'+c).join(', '));
+  el.textContent = parts.join(' · ');
+}
+function simBindUI(){
+  simInit();
+  const tg = $('simToggle'); if(tg && !tg._b){ tg._b = 1; tg.onclick = ()=>{ SIM.on ? simStop() : simStart(); }; }
+  const sp = $('simSpeed'); if(sp && !sp._b){ sp._b = 1; sp.onchange = ()=>{ SIM.speed = Math.max(1, +sp.value||1); }; }
+  const gr = $('simGrow'); if(gr && !gr._b){ gr._b = 1; gr.onchange = ()=>{ SIM.rts = Math.max(0, +gr.value||3); }; }
+  const st = $('simStep'); if(st && !st._b){ st._b = 1; st.onclick = ()=>{
+    if(!structSrc) return;
+    if(!SIM.snap){ SIM.snap = {layer:structSrc.layer.slice(), pal:JSON.parse(JSON.stringify(structSrc.pal)), size:structSrc.size.slice(), origin:(structSrc.origin||[0,0,0]).slice()}; simRescan(); simWakeFluids(); }
+    simGameTick(); simGameTick(); simRebuild(); simItemsDraw(); simUpdateInfo();
+  }; }
+  const rs = $('simReset'); if(rs && !rs._b){ rs._b = 1; rs.onclick = ()=> simReset(); }
+  simUpdateUI();
+}
+simBindUI();
+// R turns the block under the cursor while building (instead of the rotate gizmo)
+var simLastPtr = null;
+viewEl.addEventListener('pointermove', e=>{ simLastPtr = {clientX:e.clientX, clientY:e.clientY}; });
+window.addEventListener('keydown', e=>{
+  if(!buildMode || !simLastPtr) return;
+  const t = e.target.tagName; if(t==='INPUT' || t==='SELECT' || t==='TEXTAREA') return;
+  if((e.key==='r' || e.key==='R') && !e.ctrlKey && !e.metaKey){
+    const hit = pickBuildTarget(simLastPtr);
+    if(hit && hit.hit && simRotateAt(hit)){ e.preventDefault(); e.stopImmediatePropagation(); }
+  }
+}, true);
 /* ============================ Skin browser (1000+ skins via mc-heads) ============================ */
 const SKIN_PAGE = 60;
 let skinPage = 0;
