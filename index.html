@@ -160,7 +160,7 @@ header{position:relative;z-index:50}
 #bpList{
   flex:1 1 0%;min-height:0;height:0;max-height:100%;
   display:grid;grid-template-columns:repeat(9,minmax(0,1fr));
-  grid-auto-rows:40px;gap:2px;padding:4px 8px 8px;align-content:start;
+  grid-auto-rows:min-content;gap:2px;padding:4px 8px 8px;align-content:start;
   overflow-x:hidden;overflow-y:scroll;-webkit-overflow-scrolling:touch;
   background:#8b8b8b;margin:0 8px;border:0;
   box-shadow:inset 1px 1px 0 #373737, inset -1px -1px 0 #ffffff55;
@@ -198,7 +198,7 @@ header{position:relative;z-index:50}
 #bpList button:hover::after{display:block}
 #bpList.fx-mode{
   grid-template-columns:repeat(4,minmax(0,1fr));
-  grid-auto-rows:72px;gap:4px;padding:8px;
+  grid-auto-rows:min-content;gap:4px;padding:8px;
   background:#8b8b8b;
 }
 #bpList.fx-mode button{height:72px}
@@ -206,6 +206,18 @@ header{position:relative;z-index:50}
   display:block;width:100%;font:700 10px system-ui;color:#fcfcfc;text-align:center;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
+#bpList .held-head{grid-column:1/-1;display:flex;gap:4px;align-items:stretch;flex-wrap:wrap;padding:2px 0 4px}
+#bpList .held-head .held-who{flex:1 0 100%;font:700 11px system-ui;color:#3f3f3f}
+#bpList .held-head button{flex:1 1 0;height:auto;min-height:34px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:3px 6px;font:11px system-ui;color:#fcfcfc;background:#6f6f6f}
+#bpList .held-head button small{font-size:10px;opacity:.85;text-transform:capitalize;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#bpList .held-head button.on{background:#3d6b2f;box-shadow:inset 0 0 0 2px #fcfc00}
+#bpList .held-head button.held-clear{flex:0 0 auto;align-items:center;background:#5a3a3a}
+#bpList .held-head button::after,#bpList button:not([data-block-name])::after{display:none!important}
+#bpList .bp-group{grid-column:1/-1;font:700 11px system-ui;color:#3f3f3f;text-transform:uppercase;letter-spacing:.06em;padding:6px 2px 0}
+#bpList button.mob-card canvas.fx-icon{width:40px;height:40px;image-rendering:pixelated}
+#bpList button.mob-variant{background:#7d7d7d}
+#bpList button .mob-more{position:absolute;top:2px;right:3px;font:700 10px system-ui;color:#fcfc00;padding:1px 3px;background:#0006}
+#bpList button .mob-more:hover{background:#000a}
 #bpList button.fx-card .fx-icon{
   width:40px;height:40px;border-radius:0;display:flex;align-items:center;justify-content:center;
   font-size:22px;line-height:1;
@@ -1695,6 +1707,9 @@ function refreshPlayerSelect(){
 function createPlayerClone(src, index1Based){
   const clonedRoot = src.root.clone(true);
   clonedRoot.name = 'Root';
+  // held items belong to the source player only
+  const heldObjs = []; clonedRoot.traverse(o=>{ if(o.userData && o.userData.isHeld) heldObjs.push(o); });
+  for(const o of heldObjs) o.parent.remove(o);
   const clonedBones = {Root:clonedRoot};
   const clonedMeshes = [];
   let markerN = null;
@@ -2677,6 +2692,9 @@ function serializeMobs(){
   return (mobs||[]).map(m=>({
     id: m.id,
     type: m.type,
+    variant: m.variant || undefined,
+    tint: m.tint ?? undefined,
+    held: m.held && (m.held.R || m.held.L) ? {R:m.held.R, L:m.held.L} : undefined,
     keys: cloneKeysArray(m.keys||[]),
     color: m.color,
     rootPos: m.restPos && m.restPos.Root ? [m.restPos.Root.x, m.restPos.Root.y, m.restPos.Root.z] : [0,0,0],
@@ -2744,6 +2762,7 @@ function buildProjectPayload(){
       pose: poseSnap,
       skin: p.skinCanvas ? p.skinCanvas.toDataURL('image/png') : null,
       slim: !!p.slim,
+      held: serializeHeld(p),
       rootPos: p.restPos && p.restPos.Root ? [p.restPos.Root.x, p.restPos.Root.y, p.restPos.Root.z] : null
     };
   });
@@ -2929,6 +2948,7 @@ function applyProjectData(data){
       if(typeof pd.slim==='boolean') pl.slim = pd.slim;
       if(i===0 && typeof pd.slim==='boolean'){ $('optSlim').checked = pd.slim; buildModel(); }
       if(pd.skin){ const img=new Image(); img.onload=()=>{ const c=pl.skinCanvas.getContext('2d'); c.clearRect(0,0,64,64); c.imageSmoothingEnabled=false; c.drawImage(img,0,0,64,64); pl.skinTex.needsUpdate=true; }; img.src=pd.skin; }
+      if(pd.held) try{ applyHeld(pl, pd.held); }catch(_){}
       if(pd.rootPos && pl.restPos && pl.restPos.Root){
         const o=pd.rootPos; pl.restPos.Root.set(o[0],o[1],o[2]);
       }
@@ -2960,10 +2980,12 @@ function applyProjectData(data){
   // restore animatable mobs
   if(Array.isArray(data.mobs)){
     for(const md of data.mobs){
-      const m = addMob(md.type||'zombie', md.rootPos||[0,0,0], {quiet:true, id:md.id, color:md.color});
+      const m = addMob(md.type||'zombie', md.rootPos||[0,0,0], {quiet:true, id:md.id, color:md.color, variant:md.variant, noDefaultPose:!!md.pose});
       if(!m) continue;
       m.keys = Array.isArray(md.keys) ? cloneKeysArray(md.keys) : [];
       if(md.pose) applyMobPose(m, md.pose);
+      if(md.held) try{ applyHeld(m, md.held); }catch(_){}
+      if(md.tint!=null){ m.tint = md.tint; for(const k of ['main','glass','wool']) if(m.mats && m.mats[k] && m.mats[k].map) m.mats[k].color.set(md.tint); }
     }
     refreshMobSelect();
   }
@@ -3541,7 +3563,21 @@ const _mattress = (o, end)=>({box:[0,3,0,16,9,16], uv:{
   east:  [[22,6+o],[22,22+o],[28,22+o],[28,6+o]],
   ...end
 }});
+const _sides = r=>({north:r, south:r, east:r, west:r});
 const ENTITY_MODELS = {
+  // Block models that use a 16×16 block texture with explicit UVs (W:16), from the vanilla block models
+  lantern: Object.assign([
+    {box:[5,0,5,11,7,11], uv:{up:_rect(0,9,6,15), down:_rect(0,9,6,15), ..._sides(_rect(0,2,6,9))}},
+    {box:[6,7,6,10,9,10], uv:{up:_rect(1,10,5,14), down:_rect(1,10,5,14), ..._sides(_rect(1,0,5,2))}},
+    {box:[6.5,9,8,9.5,11,8], uv:{north:_rect(14,1,11,3), south:_rect(11,1,14,3)}},
+    {box:[8,9,6.5,8,11,9.5], uv:{west:_rect(14,10,11,12), east:_rect(11,10,14,12)}}
+  ], {W:16, H:16}),
+  lanternHanging: Object.assign([
+    {box:[5,1,5,11,8,11], uv:{up:_rect(0,9,6,15), down:_rect(0,9,6,15), ..._sides(_rect(0,2,6,9))}},
+    {box:[6,8,6,10,10,10], uv:{up:_rect(1,10,5,14), down:_rect(1,10,5,14), ..._sides(_rect(1,0,5,2))}},
+    {box:[6.5,10,8,9.5,16,8], uv:{north:_rect(14,1,11,7), south:_rect(11,1,14,7)}},
+    {box:[8,10,6.5,8,16,9.5], uv:{west:_rect(14,6,11,12), east:_rect(11,6,14,12)}}
+  ], {W:16, H:16}),
   chest: [
     {box:[1,0,1,15,9,15], uv:{down:_rect(14,19,28,33),                   // base; its top row sits under the lid
       south:_rect(14,34,28,43), north:_rect(42,34,56,43), west:_rect(0,34,14,43), east:_rect(28,34,42,43)}},
@@ -3569,7 +3605,7 @@ const EFACES = {   // corners TL,TR,BR,BL for a box a..b (as seen from outside)
 };
 // Emit an entity model at block (x,y,z), turned q quarter turns (south -> west -> north -> east).
 function emitEntityModel(buf, x, y, z, parts, q, cell, hex){
-  const W = 64, H = 64;
+  const W = parts.W || 64, H = parts.H || 64;
   const rotP = (px,pz)=>{ for(let i=0;i<q;i++){ const t = px; px = 16-pz; pz = t; } return [px,pz]; };
   const rotV = (nx,nz)=>{ for(let i=0;i<q;i++){ const t = nx; nx = -nz; nz = t; } return [nx,nz]; };
   for(const p of parts){
@@ -3642,7 +3678,7 @@ function shapeOf(n, st){
     const b = {west:[11,3,7,13,13,9],east:[3,3,7,5,13,9],north:[7,3,11,9,13,13],south:[7,3,3,9,13,5]}[v] || [7,0,7,9,10,9];
     return multi([b]);
   }
-  if(/^(soul_)?lantern$/.test(n)) return multi([st.hanging ? [5,1,5,11,8,11] : [5,0,5,11,7,11]]);
+  if(/^(soul_)?lantern$/.test(n)) return {k:'entity', ent:'block', variant:n, parts:ENTITY_MODELS[on(st.hanging)?'lanternHanging':'lantern'], q:0, color, trans:true};
   if(/(^|_)chain$/.test(n)){
     const a = st.pillar_axis;
     return multi([a==='x'?[0,6.5,6.5,16,9.5,9.5] : a==='z'?[6.5,6.5,0,9.5,9.5,16] : [6.5,0,6.5,9.5,16,9.5]]);
@@ -4615,6 +4651,7 @@ function blockMatchesQuery(name, q){
   return words.every(w => n.includes(w) || d.includes(w));
 }
 let buildUiTab = 'blocks'; // 'blocks' | 'items' | 'mobs' | 'fx'
+const mobsExpanded = new Set();   // mob types whose variants are unfolded in the Mobs tab
 function fillBuildUI(){
   const cats = $('bpCats'), list = $('bpList'), search = $('bpSearch');
   if(!cats || !list) return;
@@ -4624,40 +4661,13 @@ function fillBuildUI(){
   if(tabItems) tabItems.classList.toggle('on', buildUiTab==='items');
   if(tabMobs) tabMobs.classList.toggle('on', buildUiTab==='mobs');
   if(tabFx) tabFx.classList.toggle('on', buildUiTab==='fx');
-  list.classList.toggle('fx-mode', buildUiTab==='fx' || buildUiTab==='mobs' || buildUiTab==='items');
-  // Items tab: show decorative / utility blocks as "items" palette
+  list.classList.toggle('fx-mode', buildUiTab==='fx' || buildUiTab==='mobs');
+  // Items tab: things the active player / mob holds in its hands (29b-held-items.js)
   if(buildUiTab==='items'){
     cats.innerHTML = '';
     list.innerHTML = '';
-    if(search){ search.style.display=''; search.placeholder='Search items…'; }
-    const q = ((search&&search.value)||'').trim().toLowerCase();
-    const ITEM_LIST = [
-      'torch','lantern','soul_lantern','campfire','soul_campfire','candle',
-      'crafting_table','furnace','chest','barrel','bookshelf','enchanting_table',
-      'anvil','grindstone','smithing_table','loom','cartography_table','fletching_table',
-      'composter','cauldron','hopper','dropper','dispenser','observer','piston','sticky_piston',
-      'ladder','scaffolding','rail','powered_rail','detector_rail','activator_rail',
-      'iron_door','oak_door','oak_trapdoor','oak_fence_gate','oak_sign','oak_pressure_plate',
-      'oak_button','lever','redstone_torch','redstone_block','tnt','note_block','jukebox',
-      'beacon','conduit','bell','lodestone','respawn_anchor','end_crystal'
-    ];
-    const names = ITEM_LIST.filter(n=>!q || n.replace(/_/g,' ').includes(q) || n.includes(q));
-    for(const name of names){
-      const b = document.createElement('button'); b.type='button';
-      b.title = name; b.setAttribute('data-block-name', name.replace(/_/g,' '));
-      const cv = document.createElement('canvas'); cv.width=96; cv.height=96; cv.setAttribute('aria-hidden','true');
-      b.appendChild(cv);
-      const sp = document.createElement('span'); sp.className='block-name'; sp.textContent=name.replace(/_/g,' ');
-      b.appendChild(sp);
-      b.className = name===buildBlock ? 'on' : '';
-      b.onclick = ()=>{ buildBlock = name; fillBuildUI(); };
-      try{
-        const src = drawBlockPreview(name);
-        const g = cv.getContext('2d'); g.imageSmoothingEnabled=false; g.drawImage(src,0,0,96,96);
-      }catch(_){}
-      list.appendChild(b);
-    }
-    if($('bpSelected')) $('bpSelected').textContent = (buildBlock||'').replace(/_/g,' ');
+    if(search){ search.style.display=''; search.placeholder='Search items & blocks…'; }
+    fillHeldItemsUI(list, cats, search);
     return;
   }
   // Mobs tab: place mob actors (not blocks)
@@ -4667,31 +4677,45 @@ function fillBuildUI(){
     if(search){ search.style.display=''; search.placeholder='Search mobs…'; }
     const q = ((search&&search.value)||'').trim().toLowerCase();
     const defs = (typeof MOB_DEFS!=='undefined' && MOB_DEFS) ? MOB_DEFS : {};
-    const keys = Object.keys(defs).filter(k=>{
-      const lab = (defs[k].label||k).toLowerCase();
-      return !q || lab.includes(q) || k.toLowerCase().includes(q);
-    });
-    if(!keys.length){
-      const empty = document.createElement('div');
-      empty.style.cssText='grid-column:1/-1;padding:12px;color:#ccc;font-size:12px';
-      empty.textContent = 'No mob definitions loaded.';
-      list.appendChild(empty);
-      return;
-    }
-    for(const t of keys){
-      const def = defs[t];
+    const match = (...xs)=> !q || xs.some(x=>String(x||'').toLowerCase().includes(q));
+    const tile = (t, variant, label, small)=>{
       const b = document.createElement('button'); b.type='button';
-      b.title = def.label||t;
-      const sp = document.createElement('span'); sp.className='block-name';
-      sp.textContent = def.label||t;
-      b.appendChild(sp);
-      b.onclick = ()=>{
-        if(typeof placeMobNearPlayer==='function'){
-          placeMobNearPlayer(t);
-          toast('Placed '+ (def.label||t));
-        } else toast('Mob place unavailable');
-      };
-      list.appendChild(b);
+      b.className = 'fx-card mob-card'+(small?' mob-variant':'');
+      b.title = 'Place '+label; b.dataset.blockName = label;
+      try{ const cv = mobFaceThumb(t, variant, 40); cv.className = 'fx-icon'; b.appendChild(cv); }catch(_){}
+      const sp = document.createElement('span'); sp.className='block-name'; sp.textContent = label; b.appendChild(sp);
+      b.onclick = ()=>{ placeMobNearPlayer(t, variant); };
+      return b;
+    };
+    let shown = 0, lastGroup = null;
+    for(const t of Object.keys(defs)){
+      const def = defs[t];
+      const vars = def.variants ? Object.entries(def.variants) : [];
+      const typeHit = match(def.label, t, def.group);
+      const varHits = vars.filter(([k,v])=> typeHit || match(v.label, k));
+      if(!typeHit && !varHits.length) continue;
+      if(def.group !== lastGroup){
+        lastGroup = def.group;
+        const h = document.createElement('div'); h.className = 'bp-group'; h.textContent = def.group || 'Mobs';
+        list.appendChild(h);
+      }
+      const card = tile(t, null, def.label);
+      if(vars.length){
+        const open = !!q || mobsExpanded.has(t);
+        const more = document.createElement('span'); more.className = 'mob-more'; more.textContent = (open?'▴ ':'▾ ')+vars.length;
+        more.title = open ? 'Hide variants' : 'Show '+vars.length+' variants';
+        more.onclick = e=>{ e.stopPropagation(); mobsExpanded.has(t) ? mobsExpanded.delete(t) : mobsExpanded.add(t); fillBuildUI(); };
+        card.appendChild(more);
+        list.appendChild(card);
+        if(open) for(const [k,v] of (q && !typeHit ? varHits : vars)) list.appendChild(tile(t, k, def.label+' · '+v.label, true));
+      }else list.appendChild(card);
+      shown++;
+    }
+    if(!shown){
+      const empty = document.createElement('div');
+      empty.style.cssText='grid-column:1/-1;padding:12px;color:#ddd;font-size:12px';
+      empty.textContent = 'No mob matches “'+q+'”.';
+      list.appendChild(empty);
     }
     if($('bpSelected')) $('bpSelected').textContent = 'Click a mob to place';
     return;
@@ -5004,27 +5028,7 @@ const mobGroup = new THREE.Group(); mobGroup.name = 'Mobs'; scene.add(mobGroup);
 let mobs = [];                 // {id,type,root,bones,restPos,keys,boneNames,color,kind:'mob'}
 let activeActor = {kind:'player'}; // {kind:'player'} | {kind:'mob', id}
 let mobIdSeq = 1;
-const MOB_DEFS = {
-  zombie:   {label:'Zombie',   color:0x3a7a3a, humanoid:true,  scale:1.0},
-  skeleton: {label:'Skeleton', color:0xd8d2c0, humanoid:true,  scale:1.0},
-  villager: {label:'Villager', color:0x8a5a3a, humanoid:true,  scale:0.95},
-  creeper:  {label:'Creeper',  color:0x3d9b3d, humanoid:false, scale:1.0},
-  pig:      {label:'Pig',      color:0xf0a0a8, humanoid:false, scale:1.0},
-  cow:      {label:'Cow',      color:0x4a3428, humanoid:false, scale:1.0},
-  sheep:    {label:'Sheep',    color:0xf2f2f2, humanoid:false, scale:1.0},
-  chicken:  {label:'Chicken',  color:0xf0e8d0, humanoid:false, scale:1.0},
-  wolf:     {label:'Wolf',     color:0xb0b0b0, humanoid:false, scale:1.0},
-  iron_golem:{label:'Iron Golem', color:0x9aa0a0, humanoid:true, scale:1.35}
-};
-function lookupMobTex(names){
-  if(typeof TEX==='undefined' || !TEX || !TEX.bmp) return null;
-  for(const n of names){
-    if(!n) continue;
-    const b = TEX.bmp.get(n) || TEX.bmp.get(n.replace(/\.png$/,'')) || TEX.bmp.get('entity_'+n);
-    if(b) return b;
-  }
-  return null;
-}
+// Mob models and MOB_DEFS live in 18a-mob-models.js (vanilla Java Edition rigs)
 function texFromBmp(bmp){
   if(!bmp) return null;
   try{
@@ -5034,236 +5038,19 @@ function texFromBmp(bmp){
     return tex;
   }catch(e){ return null; }
 }
-function mobMat(hex, opts={}){
-  const mat = new THREE.MeshStandardMaterial({
-    color: opts.map ? 0xffffff : hex,
-    roughness: opts.roughness != null ? opts.roughness : 0.82,
-    metalness: opts.metalness != null ? opts.metalness : 0.04,
-    flatShading: true,
-    emissive: opts.emissive || 0x000000,
-    emissiveIntensity: opts.emissiveIntensity || 0
-  });
-  if(opts.map){ mat.map = opts.map; mat.needsUpdate = true; }
-  return mat;
-}
-function mobTexMat(type, fallbackHex){
-  const aliases = {
-    zombie: ['zombie','zombie_v2','entity_zombie','entity_zombie_zombie'],
-    skeleton: ['skeleton','skeleton_v2','entity_skeleton'],
-    villager: ['villager','villager_v2','entity_villager'],
-    creeper: ['creeper','creeper_creeper','entity_creeper','entity_creeper_creeper'],
-    pig: ['pig','pig_v3','entity_pig'],
-    cow: ['cow','cow_v2','entity_cow','entity_cow_cow_v2'],
-    sheep: ['sheep','sheep_v2','entity_sheep'],
-    chicken: ['chicken','entity_chicken'],
-    wolf: ['wolf','wolf_tame','entity_wolf'],
-    iron_golem: ['iron_golem','irongolem','entity_iron_golem']
-  };
-  const names = aliases[type] || [type];
-  const bmp = lookupMobTex(names);
-  const map = bmp ? texFromBmp(bmp) : null;
-  return mobMat(fallbackHex, {map});
-}
-function addBoxMesh(parent, w,h,d, mat, ox,oy,oz){
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w*S,h*S,d*S), mat);
-  m.position.set(ox*S, oy*S, oz*S);
-  m.castShadow = true; m.receiveShadow = true;
-  parent.add(m);
-  return m;
-}
-function buildHumanoidMob(def, color, type){
-  const baseMat = mobTexMat(type || def.label.toLowerCase().replace(/ /g,'_'), color);
-  const mat = baseMat;
-  const matDark = baseMat.map ? baseMat : mobMat(new THREE.Color(color).multiplyScalar(0.72).getHex());
-  const matLight = baseMat.map ? baseMat : mobMat(new THREE.Color(color).offsetHSL(0, -0.05, 0.08).getHex());
-  const root = new THREE.Group(); root.name = 'MobRoot';
-  const bones = {}, restPos = {};
-  const mk = (name, parent, x,y,z)=>{
-    const b = new THREE.Group(); b.name = name;
-    b.position.set(x*S,y*S,z*S); parent.add(b);
-    bones[name] = b; return b;
-  };
-  // Minecraft player proportions in pixels: body 8×12×4, head 8×8×8, arms/legs 4×12×4
-  // Pivot at feet (y=0)
-  bones.Root = root;
-  const torso = mk('Torso', root, 0, 24, 0);
-  const head  = mk('Head', torso, 0, 6, 0);
-  const armR  = mk('Arm_R', torso, -6, 4, 0);
-  const armL  = mk('Arm_L', torso,  6, 4, 0);
-  const legR  = mk('Leg_R', torso, -2, -6, 0);
-  const legL  = mk('Leg_L', torso,  2, -6, 0);
-  mk('ForeArm_R', armR, 0, -6, 0);
-  mk('ForeArm_L', armL, 0, -6, 0);
-  mk('Shin_R', legR, 0, -6, 0);
-  mk('Shin_L', legL, 0, -6, 0);
-
-  // Body
-  addBoxMesh(torso, 8,12,4, mat, 0, -6, 0);
-  addBoxMesh(head,  8,8,8, matLight, 0, 4, 0);
-  addBoxMesh(armR,  4,12,4, mat, 0, -6, 0);
-  addBoxMesh(armL,  4,12,4, mat, 0, -6, 0);
-  addBoxMesh(legR,  4,12,4, matDark, 0, -6, 0);
-  addBoxMesh(legL,  4,12,4, matDark, 0, -6, 0);
-
-  // Type-specific details
-  if(def.label === 'Zombie'){
-    // outstretched arms (classic zombie)
-    armR.rotation.x = -Math.PI/2 * 0.85;
-    armL.rotation.x = -Math.PI/2 * 0.85;
-  }else if(def.label === 'Skeleton'){
-    // thinner look via darker ribs stripe
-    addBoxMesh(torso, 6,8,2, matDark, 0, -5, 1.2);
-  }else if(def.label === 'Villager'){
-    // nose + robe hem
-    addBoxMesh(head, 2,4,2, matLight, 0, 0, 5);
-    addBoxMesh(torso, 8,4,4, matDark, 0, -12, 0);
-  }else if(def.label === 'Iron Golem'){
-    // broad shoulders + nose (vanilla-like proportions)
-    addBoxMesh(torso, 12,8,6, mat, 0, -1, 0);
-    addBoxMesh(head, 2,4,2, matDark, 0, 0, 5); // nose
-    // thicker arms already from base; add hand blocks
-    addBoxMesh(armR, 4,4,4, matDark, 0, -14, 0);
-    addBoxMesh(armL, 4,4,4, matDark, 0, -14, 0);
-  }
-
-  root.scale.setScalar(def.scale || 1);
-  for(const n of BONES){
-    if(bones[n]) restPos[n] = bones[n].position.clone();
-    else restPos[n] = new THREE.Vector3();
-  }
-  return {root, bones, restPos, boneNames:BONES.slice()};
-}
-function buildSimpleMob(type, def, color){
-  const baseMat = mobTexMat(type, color);
-  const mat = baseMat;
-  const matDark = baseMat.map ? baseMat : mobMat(new THREE.Color(color).multiplyScalar(0.65).getHex());
-  const matWhite = mobMat(0xf5f5f5);
-  const matPink = mobMat(0xf0a0a8);
-  const matBrown = mobMat(0x5a3a22);
-  const matOrange = mobMat(0xe8a030);
-  const matGreen = mobMat(0x3d9b3d);
-  const root = new THREE.Group(); root.name = 'MobRoot';
-  const bones = {}, restPos = {};
-  const mk = (name, parent, x,y,z)=>{
-    const b = new THREE.Group(); b.name = name;
-    b.position.set(x*S,y*S,z*S); parent.add(b);
-    bones[name] = b; return b;
-  };
-  bones.Root = root;
-  // shared bone stubs so animation API works
-  const body = mk('Torso', root, 0, 0, 0);
-  const head = mk('Head', body, 0, 0, 0);
-  mk('Arm_R', body, 0,0,0); mk('Arm_L', body, 0,0,0);
-  mk('Leg_R', body, 0,0,0); mk('Leg_L', body, 0,0,0);
-  mk('ForeArm_R', bones.Arm_R, 0,0,0); mk('ForeArm_L', bones.Arm_L, 0,0,0);
-  mk('Shin_R', bones.Leg_R, 0,0,0); mk('Shin_L', bones.Leg_L, 0,0,0);
-
-  if(type === 'creeper'){
-    // Vanilla creeper: body 8×12×4, head 8×8×8, 4 legs 4×6×4; feet at y=0
-    body.position.set(0, 12*S, 0);
-    addBoxMesh(body, 8,12,4, matGreen, 0, 0, 0);
-    head.position.set(0, 10*S, 0);
-    addBoxMesh(head, 8,8,8, matGreen, 0, 0, 0);
-    // face darker patches (eyes + mouth)
-    addBoxMesh(head, 2,2,0.5, matDark, -2, 1, 4.05);
-    addBoxMesh(head, 2,2,0.5, matDark,  2, 1, 4.05);
-    addBoxMesh(head, 4,3,0.5, matDark,  0,-2, 4.05);
-    // 4 legs under body corners
-    addBoxMesh(body, 4,6,4, matDark, -2, -9,  2);
-    addBoxMesh(body, 4,6,4, matDark,  2, -9,  2);
-    addBoxMesh(body, 4,6,4, matDark, -2, -9, -2);
-    addBoxMesh(body, 4,6,4, matDark,  2, -9, -2);
-  }else if(type === 'pig'){
-    body.position.set(0, 9*S, 0);
-    addBoxMesh(body, 10,8,16, matPink, 0, 0, 0);
-    head.position.set(0, 2*S, 10*S);
-    addBoxMesh(head, 8,8,8, matPink, 0, 0, 0);
-    addBoxMesh(head, 4,3,3, matPink, 0, -1, 5); // snout
-    addBoxMesh(body, 3,6,3, matDark, -3, -7,  5);
-    addBoxMesh(body, 3,6,3, matDark,  3, -7,  5);
-    addBoxMesh(body, 3,6,3, matDark, -3, -7, -5);
-    addBoxMesh(body, 3,6,3, matDark,  3, -7, -5);
-  }else if(type === 'cow'){
-    body.position.set(0, 12*S, 0);
-    addBoxMesh(body, 12,10,18, matBrown, 0, 0, 0);
-    // spots
-    addBoxMesh(body, 4,4,4, matWhite, -3, 2, 3);
-    addBoxMesh(body, 3,3,5, matWhite,  3,-1,-4);
-    head.position.set(0, 4*S, 11*S);
-    addBoxMesh(head, 8,8,6, matBrown, 0, 0, 0);
-    addBoxMesh(head, 2,2,1, matDark, -2, 1, 3.2);
-    addBoxMesh(head, 2,2,1, matDark,  2, 1, 3.2);
-    // horns
-    addBoxMesh(head, 1,3,1, matWhite, -3, 5, 0);
-    addBoxMesh(head, 1,3,1, matWhite,  3, 5, 0);
-    addBoxMesh(body, 3,8,3, matDark, -4, -9,  6);
-    addBoxMesh(body, 3,8,3, matDark,  4, -9,  6);
-    addBoxMesh(body, 3,8,3, matDark, -4, -9, -6);
-    addBoxMesh(body, 3,8,3, matDark,  4, -9, -6);
-  }else if(type === 'sheep'){
-    body.position.set(0, 10*S, 0);
-    addBoxMesh(body, 10,8,16, matWhite, 0, 0, 0); // wool
-    addBoxMesh(body, 8,6,14, matBrown, 0, -1, 0); // body under
-    head.position.set(0, 2*S, 10*S);
-    addBoxMesh(head, 6,6,6, matBrown, 0, 0, 0);
-    addBoxMesh(body, 3,6,3, matDark, -3, -7,  5);
-    addBoxMesh(body, 3,6,3, matDark,  3, -7,  5);
-    addBoxMesh(body, 3,6,3, matDark, -3, -7, -5);
-    addBoxMesh(body, 3,6,3, matDark,  3, -7, -5);
-  }else if(type === 'chicken'){
-    body.position.set(0, 6*S, 0);
-    addBoxMesh(body, 6,6,6, matWhite, 0, 0, 0);
-    head.position.set(0, 4*S, 4*S);
-    addBoxMesh(head, 4,6,3, matWhite, 0, 0, 0);
-    addBoxMesh(head, 2,2,2, matOrange, 0, -1, 2); // beak
-    addBoxMesh(head, 2,2,1, mobMat(0xcc3030), 0, -2, 1); // wattle
-    addBoxMesh(body, 2,5,2, matOrange, -1.5, -5.5, 0);
-    addBoxMesh(body, 2,5,2, matOrange,  1.5, -5.5, 0);
-    // wings
-    addBoxMesh(body, 1,4,6, matWhite, -3.5, 0, 0);
-    addBoxMesh(body, 1,4,6, matWhite,  3.5, 0, 0);
-  }else if(type === 'wolf'){
-    body.position.set(0, 8*S, 0);
-    addBoxMesh(body, 6,6,12, mat, 0, 0, 0);
-    head.position.set(0, 2*S, 8*S);
-    addBoxMesh(head, 6,6,6, mat, 0, 0, 0);
-    addBoxMesh(head, 3,3,3, mat, 0, -1, 4); // snout
-    addBoxMesh(head, 2,3,1, matDark, -2.5, 4, 1); // ear
-    addBoxMesh(head, 2,3,1, matDark,  2.5, 4, 1);
-    addBoxMesh(body, 2,2,6, mat, 0, 1, -8); // tail
-    addBoxMesh(body, 2,5,2, matDark, -2, -5.5,  4);
-    addBoxMesh(body, 2,5,2, matDark,  2, -5.5,  4);
-    addBoxMesh(body, 2,5,2, matDark, -2, -5.5, -4);
-    addBoxMesh(body, 2,5,2, matDark,  2, -5.5, -4);
-  }else{
-    // generic quadruped
-    body.position.set(0, 10*S, 0);
-    addBoxMesh(body, 10,8,16, mat, 0, 0, 0);
-    head.position.set(0, 2*S, 10*S);
-    addBoxMesh(head, 6,6,6, mat, 0, 0, 0);
-    addBoxMesh(body, 3,6,3, matDark, -3, -7,  5);
-    addBoxMesh(body, 3,6,3, matDark,  3, -7,  5);
-    addBoxMesh(body, 3,6,3, matDark, -3, -7, -5);
-    addBoxMesh(body, 3,6,3, matDark,  3, -7, -5);
-  }
-
-  root.scale.setScalar(def.scale || 1);
-  for(const n of BONES){
-    if(bones[n]) restPos[n] = bones[n].position.clone();
-    else restPos[n] = new THREE.Vector3();
-  }
-  return {root, bones, restPos, boneNames:BONES.slice()};
-}
 function addMob(type, pos, opts={}){
-  const def = MOB_DEFS[type] || MOB_DEFS.zombie;
+  if(!MOB_MODELS[type]) type = 'zombie';
+  const def = MOB_DEFS[type];
   const color = opts.color != null ? opts.color : def.color;
-  const built = def.humanoid ? buildHumanoidMob(def, color, type) : buildSimpleMob(type, def, color);
+  const built = buildRigMob(type, opts.color, opts.variant);
   const id = opts.id || ('mob_'+ (mobIdSeq++));
   const m = {
     id, type, kind:'mob', label:def.label, color,
     root: built.root, bones: built.bones, restPos: built.restPos,
-    boneNames: built.boneNames, keys: []
+    boneNames: built.boneNames, keys: [], mats: built.mats, held: {R:null, L:null}, hand: built.hand,
+    variant: (opts.variant && def.variants && def.variants[opts.variant]) ? opts.variant : null
   };
+  if(m.variant) m.label = def.label+' ('+def.variants[m.variant].label+')';
   // place
   const p = pos || [0,0,0];
   if(Array.isArray(p)) m.root.position.set(p[0], p[1], p[2]);
@@ -5274,16 +5061,24 @@ function addMob(type, pos, opts={}){
     if(o.isMesh){
       o.castShadow = true; o.receiveShadow = true;
       o.userData.mobId = id;
-      o.userData.bone = o.parent && o.parent.name ? o.parent.name : 'Torso';
+      let b = o.parent; while(b && !BONES.includes(b.name)) b = b.parent;
+      o.userData.bone = b ? b.name : 'Torso';
     }
   });
+  // Default pose (e.g. a zombie's outstretched arms) unless a saved pose / keys follow
+  const dp = MOB_MODELS[type].pose;
+  if(dp && !opts.noDefaultPose){
+    const P = mkPose();
+    for(const [bn,r] of Object.entries(dp)) P.rot[bn] = r.slice();
+    m.pose = P; applyMobPose(m, P);
+  }
   m.root.userData.mobId = id;
   mobGroup.add(m.root);
   mobs.push(m);
   if(!opts.quiet){
     refreshMobSelect();
     selectMob(m.id);
-    toast('Added '+def.label+' – animate it like a player (keys, rotate, move)');
+    toast('Added '+m.label+' – animate it like a player (keys, rotate, move)');
   }
   return m;
 }
@@ -5410,13 +5205,480 @@ function refreshMobSelect(){
   if(activeActor && activeActor.kind==='mob') sel.value = 'mob:'+activeActor.id;
   else sel.value = String(activePlayer);
 }
-function placeMobNearPlayer(type){
+function placeMobNearPlayer(type, variant){
   const w = new THREE.Vector3();
   try{ bones.Root.getWorldPosition(w); }catch(e){ w.set(0,0,0); }
   w.x += 1.5;
-  addMob(type, [w.x, w.y, w.z]);
+  addMob(type, [w.x, w.y, w.z], {variant});
 }
 
+/* ============================ Mob models: vanilla rigs with real UV boxes ============================ */
+// Every mob is described like a Java Edition entity model (ModelPart): parts with a pivot, an optional
+// rest rotation and cubes with box-UV texture offsets. Coordinates are Java model pixels: y points DOWN
+// and y = 24 is the ground, -z is the front. buildRigMob() converts that to this app's space
+// (y up, +z front) and maps the parts onto the animation bones (BONES), so mobs animate like players:
+//   Head, Torso, Arm_R / Arm_L (arms or FRONT legs), Leg_R / Leg_L (legs or HIND legs),
+//   ForeArm_* / Shin_* (elbows / knees, or extra legs for spiders).
+//
+// Cube: [u, v, x, y, z, w, h, d, inflate=0, mirror=false, vTopBottom=v, material='main']
+// Part: {b:bone, p:[px,py,pz], r:[rx,ry,rz] (radians, rest pose), c:[cubes], k:[child parts]}
+
+const R90 = Math.PI/2;
+
+/* ---------- humanoid helpers ---------- */
+// Player-like 64×64 humanoid with split limbs (elbow / knee bones) and optional outer layer
+function humanoid64(o={}){
+  const aw = o.armW || 4, ax = -(aw-1);           // right arm box x for width 4 is -3
+  const P = [
+    {b:'Torso', p:[0,12,0], c:[[16,16,-4,-12,-2,8,12,4]].concat(o.outer?[[16,32,-4,-12,-2,8,12,4,0.25]]:[])},
+    {b:'Head', p:[0,0,0], c:(o.head || [[0,0,-4,-8,-4,8,8,8]]).concat(o.hat===false?[]:[[32,0,-4,-8,-4,8,8,8,0.5]])},
+    {b:'Arm_R', p:[-5,2,0], c:[[40,16,ax,-2,-2,aw,6,4]].concat(o.outer?[[40,32,ax,-2,-2,aw,6,4,0.25]]:[])},
+    {b:'ForeArm_R', p:[-5,6,0], c:[[40,22,ax,-2,-2,aw,6,4,0,false,16]].concat(o.outer?[[40,38,ax,-2,-2,aw,6,4,0.25,false,32]]:[])},
+    {b:'Arm_L', p:[5,2,0], c:[[32,48,-1,-2,-2,aw,6,4]].concat(o.outer?[[48,48,-1,-2,-2,aw,6,4,0.25]]:[])},
+    {b:'ForeArm_L', p:[5,6,0], c:[[32,54,-1,-2,-2,aw,6,4,0,false,48]].concat(o.outer?[[48,54,-1,-2,-2,aw,6,4,0.25,false,48]]:[])},
+    {b:'Leg_R', p:[-1.9,12,0], c:[[0,16,-2,0,-2,4,6,4]].concat(o.outer?[[0,32,-2,0,-2,4,6,4,0.25]]:[])},
+    {b:'Shin_R', p:[-1.9,18,0], c:[[0,22,-2,0,-2,4,6,4,0,false,16]].concat(o.outer?[[0,38,-2,0,-2,4,6,4,0.25,false,32]]:[])},
+    {b:'Leg_L', p:[1.9,12,0], c:[[16,48,-2,0,-2,4,6,4]].concat(o.outer?[[0,48,-2,0,-2,4,6,4,0.25]]:[])},
+    {b:'Shin_L', p:[1.9,18,0], c:[[16,54,-2,0,-2,4,6,4,0,false,48]].concat(o.outer?[[0,54,-2,0,-2,4,6,4,0.25,false,48]]:[])}
+  ];
+  if(o.extraHead) P.push(...o.extraHead);
+  return P;
+}
+// Old 64×32 humanoid (skeletons, 64×32 zombies): left limbs mirror the right ones
+function humanoid32(o={}){
+  const t = o.thin, aw = t?2:4, ax = t?-1:-3, lx = t?-1:-2;
+  return [
+    {b:'Torso', p:[0,12,0], c:[[16,16,-4,-12,-2,8,12,4]]},
+    {b:'Head', p:[0,0,0], c:[[0,0,-4,-8,-4,8,8,8]].concat(o.hat?[[32,0,-4,-8,-4,8,8,8,0.5]]:[])},
+    {b:'Arm_R', p:[-5,2,0], c:[[40,16,ax,-2,-aw/2,aw,6,aw]]},
+    {b:'ForeArm_R', p:[-5,6,0], c:[[40,22,ax,-2,-aw/2,aw,6,aw,0,false,16]]},
+    {b:'Arm_L', p:[5,2,0], c:[[40,16,-1,-2,-aw/2,aw,6,aw,0,true]]},
+    {b:'ForeArm_L', p:[5,6,0], c:[[40,22,-1,-2,-aw/2,aw,6,aw,0,true,16]]},
+    {b:'Leg_R', p:[t?-2:-1.9,12,0], c:[[0,16,lx,0,-aw/2,aw,6,aw]]},
+    {b:'Shin_R', p:[t?-2:-1.9,18,0], c:[[0,22,lx,0,-aw/2,aw,6,aw,0,false,16]]},
+    {b:'Leg_L', p:[t?2:1.9,12,0], c:[[0,16,lx,0,-aw/2,aw,6,aw,0,true]]},
+    {b:'Shin_L', p:[t?2:1.9,18,0], c:[[0,22,lx,0,-aw/2,aw,6,aw,0,true,16]]}
+  ];
+}
+// Villager-style head / robe body (villagers, illagers, witches, zombie villagers)
+function villagerBase(o={}){
+  const P = [
+    {b:'Torso', p:[0,12,0], c:[[16,20,-4,-12,-3,8,12,6]].concat(o.robe===false?[]:[[0,38,-4,-12,-3,8,20,6,0.5]])},
+    {b:'Head', p:[0,0,0], c:[[0,0,-4,-10,-4,8,10,8]], k:[{p:[0,-2,0], c:[[24,0,-1,-1,-6,2,4,2]]}]},
+    ...(o.hat ? [{b:'Head', p:[0,0,0], c:[[32,0,-4,-10,-4,8,10,8,0.51]], k:[{p:[0,0,0], r:[-R90,0,0], c:[[30,47,-8,-8,-6,16,16,1]]}]}] : []),
+    {b:'Leg_R', p:[-2,12,0], c:[[0,22,-2,0,-2,4,6,4]]},
+    {b:'Shin_R', p:[-2,18,0], c:[[0,28,-2,0,-2,4,6,4,0,false,22]]},
+    {b:'Leg_L', p:[2,12,0], c:[[0,22,-2,0,-2,4,6,4,0,true]]},
+    {b:'Shin_L', p:[2,18,0], c:[[0,28,-2,0,-2,4,6,4,0,true,22]]}
+  ];
+  if(o.crossed){
+    // Folded arms as one part on the right-arm bone
+    P.push({b:'Arm_R', p:[0,3,-1], r:[-0.75,0,0], c:[[44,22,-8,-2,-2,4,8,4],[44,22,4,-2,-2,4,8,4,0,true],[40,38,-4,2,-2,8,4,4]]});
+  }else{
+    const u = o.armU ?? 40, v = o.armV ?? 46;
+    P.push(
+      {b:'Arm_R', p:[-5,2,0], c:[[u,v,-3,-2,-2,4,6,4]]},
+      {b:'ForeArm_R', p:[-5,6,0], c:[[u,v+6,-3,-2,-2,4,6,4,0,false,v]]},
+      {b:'Arm_L', p:[5,2,0], c:[[u,v,-1,-2,-2,4,6,4,0,true]]},
+      {b:'ForeArm_L', p:[5,6,0], c:[[u,v+6,-1,-2,-2,4,6,4,0,true,v]]});
+  }
+  return P;
+}
+// Four-legged animals: hind legs -> Leg_R/L, front legs -> Arm_R/L
+function legs4(uv, box, hind, front, opt={}){
+  const [u,v] = uv, mirror = opt.mirrorLeft !== false;
+  const fuv = opt.frontUV || uv;
+  return [
+    {b:'Leg_R', p:[-hind[0], hind[1], hind[2]], c:[[u,v,...box]]},
+    {b:'Leg_L', p:[ hind[0], hind[1], hind[2]], c:[[opt.leftUV?opt.leftUV[0]:u, opt.leftUV?opt.leftUV[1]:v, ...box, 0, mirror && !opt.leftUV]]},
+    {b:'Arm_R', p:[-front[0], front[1], front[2]], c:[[fuv[0],fuv[1],...box]]},
+    {b:'Arm_L', p:[ front[0], front[1], front[2]], c:[[opt.leftFrontUV?opt.leftFrontUV[0]:fuv[0], opt.leftFrontUV?opt.leftFrontUV[1]:fuv[1], ...box, 0, mirror && !opt.leftFrontUV]]}
+  ];
+}
+
+/* ---------- the models ---------- */
+const MOB_MODELS = {
+  // ---- Humanoids ----
+  zombie:   {label:'Zombie', group:'Hostile', tex:['zombie/zombie'], tw:64, th:64, color:0x3a7a3a, parts:humanoid64({outer:true}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
+  husk:     {label:'Husk', group:'Hostile', tex:['zombie/husk'], tw:64, th:64, color:0x8a7a52, scale:1.0625, parts:humanoid64({outer:true}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
+  drowned:  {label:'Drowned', group:'Hostile', tex:['zombie/drowned'], tw:64, th:64, color:0x4a8a8a, parts:humanoid64({}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
+  zombie_villager:{label:'Zombie Villager', group:'Hostile', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains'],'zombie/zombie_villager'], tw:64, th:64, color:0x4e7a3a,
+    parts:villagerBase({armU:44, armV:22, hat:true}), variants:{farmer:{label:'Farmer', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/farmer']]},librarian:{label:'Librarian', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/librarian']]},armorer:{label:'Armorer', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/armorer']]},butcher:{label:'Butcher', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/butcher']]},cartographer:{label:'Cartographer', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/cartographer']]},cleric:{label:'Cleric', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/cleric']]},fisherman:{label:'Fisherman', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/fisherman']]},fletcher:{label:'Fletcher', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/fletcher']]},leatherworker:{label:'Leatherworker', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/leatherworker']]},shepherd:{label:'Shepherd', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/shepherd']]},stonemason:{label:'Stonemason', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/stonemason']]},toolsmith:{label:'Toolsmith', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/toolsmith']]},weaponsmith:{label:'Weaponsmith', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/weaponsmith']]},nitwit:{label:'Nitwit', tex:[['zombie_villager/zombie_villager','zombie_villager/biomes/plains','zombie_villager/profession/nitwit']]}}, pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
+  skeleton: {label:'Skeleton', group:'Hostile', tex:['skeleton/skeleton'], tw:64, th:32, color:0xd8d2c0, parts:humanoid32({thin:true, hat:true})},
+  stray:    {label:'Stray', group:'Hostile', tex:['skeleton/stray'], tw:64, th:32, color:0xa8b8b8, parts:humanoid32({thin:true, hat:true})},
+  bogged:   {label:'Bogged', group:'Hostile', tex:['skeleton/bogged'], tw:64, th:32, color:0x8a9a6a, parts:humanoid32({thin:true, hat:true})},
+  wither_skeleton:{label:'Wither Skeleton', group:'Hostile', tex:['skeleton/wither_skeleton'], tw:64, th:32, color:0x2a2a2a, scale:1.2, parts:humanoid32({thin:true, hat:true})},
+  piglin:   {label:'Piglin', group:'Nether', tex:['piglin/piglin'], tw:64, th:64, color:0xd9a07a, parts:humanoid64({outer:true, hat:false,
+    head:[[0,0,-5,-8,-4,10,8,8],[31,1,-2,-4,-5,4,4,1],[2,4,2,-2,-5,1,2,1],[2,0,-3,-2,-5,1,2,1]],
+    extraHead:[{b:'Head', p:[4.5,-6,0], r:[0,0,-0.5236], c:[[51,6,0,0,-2,1,5,4]]},{b:'Head', p:[-4.5,-6,0], r:[0,0,0.5236], c:[[39,6,-1,0,-2,1,5,4]]}]})},
+  zombified_piglin:{label:'Zombified Piglin', group:'Nether', tex:['piglin/zombified_piglin'], tw:64, th:64, color:0xc98a8a, parts:humanoid64({outer:true, hat:false,
+    head:[[0,0,-5,-8,-4,10,8,8],[31,1,-2,-4,-5,4,4,1],[2,4,2,-2,-5,1,2,1],[2,0,-3,-2,-5,1,2,1]],
+    extraHead:[{b:'Head', p:[4.5,-6,0], r:[0,0,-0.5236], c:[[51,6,0,0,-2,1,5,4]]},{b:'Head', p:[-4.5,-6,0], r:[0,0,0.5236], c:[[39,6,-1,0,-2,1,5,4]]}]}), pose:{Arm_R:[-90,0,0],Arm_L:[-90,0,0]}},
+  piglin_brute:{label:'Piglin Brute', group:'Nether', tex:['piglin/piglin_brute'], tw:64, th:64, color:0x9a6a4a, parts:humanoid64({outer:true, hat:false,
+    head:[[0,0,-5,-8,-4,10,8,8],[31,1,-2,-4,-5,4,4,1],[2,4,2,-2,-5,1,2,1],[2,0,-3,-2,-5,1,2,1]],
+    extraHead:[{b:'Head', p:[4.5,-6,0], r:[0,0,-0.5236], c:[[51,6,0,0,-2,1,5,4]]},{b:'Head', p:[-4.5,-6,0], r:[0,0,0.5236], c:[[39,6,-1,0,-2,1,5,4]]}]})},
+  enderman: {label:'Enderman', group:'Hostile', tex:['enderman/enderman'], tw:64, th:32, color:0x161616, parts:[
+    {b:'Torso', p:[0,-2,0], c:[[32,16,-4,-12,-2,8,12,4]]},
+    {b:'Head', p:[0,-14,0], c:[[0,0,-4,-8,-4,8,8,8],[0,16,-4,-8,-4,8,8,8,-0.5]]},
+    {b:'Arm_R', p:[-5,-12,0], c:[[56,0,-1,-2,-1,2,15,2]]},
+    {b:'ForeArm_R', p:[-5,1,0], c:[[56,15,-1,0,-1,2,15,2,0,false,0]]},
+    {b:'Arm_L', p:[5,-12,0], c:[[56,0,-1,-2,-1,2,15,2,0,true]]},
+    {b:'ForeArm_L', p:[5,1,0], c:[[56,15,-1,0,-1,2,15,2,0,true,0]]},
+    {b:'Leg_R', p:[-2,-6,0], c:[[56,0,-1,0,-1,2,15,2]]},
+    {b:'Shin_R', p:[-2,9,0], c:[[56,15,-1,0,-1,2,15,2,0,false,0]]},
+    {b:'Leg_L', p:[2,-6,0], c:[[56,0,-1,0,-1,2,15,2,0,true]]},
+    {b:'Shin_L', p:[2,9,0], c:[[56,15,-1,0,-1,2,15,2,0,true,0]]}]},
+  creeper:  {label:'Creeper', group:'Hostile', tex:['creeper/creeper'], tw:64, th:32, color:0x3d9b3d, parts:[
+    {b:'Torso', p:[0,6,0], c:[[16,16,-4,0,-2,8,12,4]]},
+    {b:'Head', p:[0,6,0], c:[[0,0,-4,-8,-4,8,8,8]]},
+    ...legs4([0,16], [-2,0,-2,4,6,4], [2,18,4], [2,18,-4], {mirrorLeft:false})]},
+  spider:   {label:'Spider', group:'Hostile', tex:['spider/spider'], tw:64, th:32, flat:true, color:0x3a3028, parts:spiderParts()},
+  cave_spider:{label:'Cave Spider', group:'Hostile', tex:['spider/cave_spider'], tw:64, th:32, flat:true, color:0x1f4a4a, scale:0.7, parts:spiderParts()},
+  slime:    {label:'Slime', group:'Hostile', tex:['slime/slime'], tw:64, th:32, color:0x6fbf5a, scale:2, parts:[
+    {b:'Torso', p:[0,24,0], c:[[0,16,-3,-7,-3,6,6,6]]},
+    {b:'Head', p:[0,24,0], c:[[32,0,-3.25,-6,-3.5,2,2,2],[32,4,1.25,-6,-3.5,2,2,2],[32,8,0,-3,-3.5,1,1,1],[0,0,-4,-8,-4,8,8,8,0,false,undefined,'glass']]}]},
+  witch:    {label:'Witch', group:'Hostile', tex:['witch'], tw:64, th:128, color:0x5a3a6a, parts:[
+    ...villagerBase({crossed:true}),
+    {b:'Head', p:[-5,-10.03,-5], c:[[0,64,0,0,0,10,2,10]], k:[
+      {p:[1.75,-4,2], r:[-0.05236,0,0.02618], c:[[0,76,0,0,0,7,4,7]], k:[
+        {p:[1.75,-4,2], r:[-0.10472,0,0.05236], c:[[0,87,0,0,0,4,4,4]], k:[
+          {p:[1.75,-2,2], r:[-0.20944,0,0.10472], c:[[0,95,0,0,0,1,2,1,0.25]]}]}]}]},
+    {b:'Head', p:[0,-2,0], c:[[0,0,0,3,-6.75,1,1,1,-0.25]]}]},
+  pillager: {label:'Pillager', group:'Illagers', tex:['illager/pillager'], tw:64, th:64, color:0x4a5a5a, parts:villagerBase({})},
+  vindicator:{label:'Vindicator', group:'Illagers', tex:['illager/vindicator'], tw:64, th:64, color:0x3a4a5a, parts:villagerBase({})},
+  evoker:   {label:'Evoker', group:'Illagers', tex:['illager/evoker'], tw:64, th:64, color:0x2a2a3a, parts:villagerBase({})},
+  villager: {label:'Villager', group:'Villagers', tex:[['villager/villager','villager/type/plains']], tw:64, th:64, color:0x8a5a3a, parts:villagerBase({crossed:true, hat:true}),
+    variants:{plains:{label:'Plains', tex:[['villager/villager','villager/type/plains']]},desert:{label:'Desert', tex:[['villager/villager','villager/type/desert']]},jungle:{label:'Jungle', tex:[['villager/villager','villager/type/jungle']]},savanna:{label:'Savanna', tex:[['villager/villager','villager/type/savanna']]},snow:{label:'Snow', tex:[['villager/villager','villager/type/snow']]},swamp:{label:'Swamp', tex:[['villager/villager','villager/type/swamp']]},taiga:{label:'Taiga', tex:[['villager/villager','villager/type/taiga']]},farmer:{label:'Farmer', tex:[['villager/villager','villager/type/plains','villager/profession/farmer']]},librarian:{label:'Librarian', tex:[['villager/villager','villager/type/plains','villager/profession/librarian']]},armorer:{label:'Armorer', tex:[['villager/villager','villager/type/plains','villager/profession/armorer']]},butcher:{label:'Butcher', tex:[['villager/villager','villager/type/plains','villager/profession/butcher']]},cartographer:{label:'Cartographer', tex:[['villager/villager','villager/type/plains','villager/profession/cartographer']]},cleric:{label:'Cleric', tex:[['villager/villager','villager/type/plains','villager/profession/cleric']]},fisherman:{label:'Fisherman', tex:[['villager/villager','villager/type/plains','villager/profession/fisherman']]},fletcher:{label:'Fletcher', tex:[['villager/villager','villager/type/plains','villager/profession/fletcher']]},leatherworker:{label:'Leatherworker', tex:[['villager/villager','villager/type/plains','villager/profession/leatherworker']]},shepherd:{label:'Shepherd', tex:[['villager/villager','villager/type/plains','villager/profession/shepherd']]},stonemason:{label:'Stonemason', tex:[['villager/villager','villager/type/plains','villager/profession/stonemason']]},toolsmith:{label:'Toolsmith', tex:[['villager/villager','villager/type/plains','villager/profession/toolsmith']]},weaponsmith:{label:'Weaponsmith', tex:[['villager/villager','villager/type/plains','villager/profession/weaponsmith']]},nitwit:{label:'Nitwit', tex:[['villager/villager','villager/type/plains','villager/profession/nitwit']]}}},
+  wandering_trader:{label:'Wandering Trader', group:'Villagers', tex:['wandering_trader'], tw:64, th:64, color:0x3a5a8a, parts:villagerBase({crossed:true})},
+  iron_golem:{label:'Iron Golem', group:'Golems', tex:['iron_golem/iron_golem'], tw:128, th:128, color:0x9aa0a0, parts:[
+    {b:'Torso', p:[0,-7,0], c:[[0,40,-9,-2,-6,18,12,11],[0,70,-4.5,10,-3,9,5,6,0.5]]},
+    {b:'Head', p:[0,-7,-2], c:[[0,0,-4,-12,-5.5,8,10,8],[24,0,-1,-5,-7.5,2,4,2]]},
+    {b:'Arm_R', p:[0,-7,0], c:[[60,21,-13,-2.5,-3,4,30,6]]},
+    {b:'Arm_L', p:[0,-7,0], c:[[60,58,9,-2.5,-3,4,30,6]]},
+    {b:'Leg_R', p:[-4,11,0], c:[[37,0,-3.5,-3,-3,6,16,5]]},
+    {b:'Leg_L', p:[5,11,0], c:[[60,0,-3.5,-3,-3,6,16,5]]}]},
+  snow_golem:{label:'Snow Golem', group:'Golems', tex:['snow_golem'], tw:64, th:64, color:0xf0f4f8, parts:[
+    {b:'Torso', p:[0,13,0], c:[[0,16,-5,-10,-5,10,10,10,-0.5],[0,36,-6,-1,-6,12,12,12,-0.5]]},
+    {b:'Head', p:[0,4,0], c:[[0,0,-4,-8,-4,8,8,8,-0.5]]},
+    {b:'Arm_R', p:[-4,6,0], r:[0,0,0.9], c:[[32,0,-11,-1,-1,12,2,2,-0.5]]},
+    {b:'Arm_L', p:[4,6,0], r:[0,0,-0.9], c:[[32,0,-1,-1,-1,12,2,2,-0.5]]}]},
+  // ---- Animals ----
+  pig:      {label:'Pig', group:'Animals', tex:['pig/pig'], tw:64, th:32, color:0xf0a0a8, parts:[
+    {b:'Torso', p:[0,11,2], r:[R90,0,0], c:[[28,8,-5,-10,-7,10,16,8]]},
+    {b:'Head', p:[0,12,-6], c:[[0,0,-4,-4,-8,8,8,8],[16,16,-2,0,-9,4,3,1]]},
+    ...legs4([0,16], [-2,0,-2,4,6,4], [3,18,7], [3,18,-5], {mirrorLeft:false})]},
+  cow:      {label:'Cow', group:'Animals', tex:['cow/cow'], tw:64, th:32, color:0x4a3428, parts:cowParts()},
+  mooshroom:{label:'Mooshroom', group:'Animals', tex:['cow/red_mooshroom','cow/mooshroom'], tw:64, th:32, color:0xa02020, parts:cowParts(), needAspect:2},
+  sheep:    {label:'Sheep', group:'Animals', tex:['sheep/sheep'], wool:['sheep/sheep_fur','sheep/sheep_wool'], tw:64, th:32, color:0xf2f2f2, parts:[
+    {b:'Torso', p:[0,5,2], r:[R90,0,0], c:[[28,8,-4,-10,-7,8,16,6],[28,8,-4,-10,-7,8,16,6,1.75,false,undefined,'wool']]},
+    {b:'Head', p:[0,6,-8], c:[[0,0,-3,-4,-6,6,6,8],[0,0,-3,-4,-4,6,6,6,0.6,false,undefined,'wool']]},
+    {b:'Leg_R', p:[-3,12,7], c:[[0,16,-2,0,-2,4,12,4],[0,16,-2,0,-2,4,6,4,0.5,false,undefined,'wool']]},
+    {b:'Leg_L', p:[3,12,7], c:[[0,16,-2,0,-2,4,12,4],[0,16,-2,0,-2,4,6,4,0.5,false,undefined,'wool']]},
+    {b:'Arm_R', p:[-3,12,-5], c:[[0,16,-2,0,-2,4,12,4],[0,16,-2,0,-2,4,6,4,0.5,false,undefined,'wool']]},
+    {b:'Arm_L', p:[3,12,-5], c:[[0,16,-2,0,-2,4,12,4],[0,16,-2,0,-2,4,6,4,0.5,false,undefined,'wool']]}]},
+  chicken:  {label:'Chicken', group:'Animals', tex:['chicken','chicken/temperate_chicken'], tw:64, th:32, color:0xf0e8d0, parts:[
+    {b:'Torso', p:[0,16,0], r:[R90,0,0], c:[[0,9,-3,-4,-3,6,8,6]]},
+    {b:'Head', p:[0,15,-4], c:[[0,0,-2,-6,-2,4,6,3],[14,0,-2,-4,-4,4,2,2],[14,4,-1,-2,-3,2,2,2]]},
+    {b:'Leg_R', p:[-2,19,1], c:[[26,0,-1,0,-3,3,5,3]]},
+    {b:'Leg_L', p:[1,19,1], c:[[26,0,-1,0,-3,3,5,3]]},
+    {b:'Arm_R', p:[-4,13,0], c:[[24,13,0,0,-3,1,4,6]]},
+    {b:'Arm_L', p:[4,13,0], c:[[24,13,-1,0,-3,1,4,6]]}]},
+  wolf:     {label:'Wolf', group:'Animals', tex:['wolf/wolf'], tw:64, th:32, color:0xb0b0b0, parts:[
+    {b:'Torso', p:[0,14,2], r:[R90,0,0], c:[[18,14,-3,-2,-3,6,9,6]]},
+    {b:'Torso', p:[-1,14,-3], r:[R90,0,0], c:[[21,0,-3,-3,-3,8,6,7]]},
+    {b:'Torso', p:[-1,12,8], r:[0.63,0,0], c:[[9,18,0,0,-1,2,8,2]]},
+    {b:'Head', p:[-1,13.5,-7], c:[[0,0,-2,-3,-2,6,6,4],[16,14,-2,-5,0,2,2,1],[16,14,2,-5,0,2,2,1],[0,10,-0.5,-0.001,-5,3,3,4]]},
+    {b:'Leg_R', p:[-2.5,16,7], c:[[0,18,0,0,-1,2,8,2]]},
+    {b:'Leg_L', p:[0.5,16,7], c:[[0,18,0,0,-1,2,8,2]]},
+    {b:'Arm_R', p:[-2.5,16,-4], c:[[0,18,0,0,-1,2,8,2]]},
+    {b:'Arm_L', p:[0.5,16,-4], c:[[0,18,0,0,-1,2,8,2]]}]},
+  fox:      {label:'Fox', group:'Animals', tex:['fox/fox'], tw:48, th:32, color:0xe07a2a, parts:[
+    {b:'Torso', p:[0,16,-6], r:[R90,0,0], c:[[24,15,-3,3.999,-3.5,6,11,6]], k:[
+      {p:[-4,15,-1], r:[-0.05236,0,0], c:[[30,0,2,0,-1,4,9,5]]}]},
+    {b:'Head', p:[-1,16.5,-3], c:[[1,5,-3,-2,-5,8,6,6],[8,1,-3,-4,-4,2,2,1],[15,1,3,-4,-4,2,2,1],[6,18,-1,2.01,-8,4,2,3]]},
+    {b:'Leg_R', p:[-5,17.5,7], c:[[13,24,2,0.5,-1,2,6,2]]},
+    {b:'Leg_L', p:[-1,17.5,7], c:[[4,24,2,0.5,-1,2,6,2]]},
+    {b:'Arm_R', p:[-5,17.5,0], c:[[13,24,2,0.5,-1,2,6,2]]},
+    {b:'Arm_L', p:[-1,17.5,0], c:[[4,24,2,0.5,-1,2,6,2]]}]},
+  cat:      {label:'Cat', group:'Animals', tex:['cat/tabby','cat/red'], tw:64, th:32, color:0x9a7a5a, scale:0.8, parts:felineParts(), variants:{tabby:{label:'Tabby', tex:['cat/tabby']},black:{label:'Black', tex:['cat/black']},red:{label:'Red', tex:['cat/red']},siamese:{label:'Siamese', tex:['cat/siamese']},british_shorthair:{label:'British Shorthair', tex:['cat/british_shorthair']},calico:{label:'Calico', tex:['cat/calico']},persian:{label:'Persian', tex:['cat/persian']},ragdoll:{label:'Ragdoll', tex:['cat/ragdoll']},white:{label:'White', tex:['cat/white']},jellie:{label:'Jellie', tex:['cat/jellie']},all_black:{label:'All Black', tex:['cat/all_black']}}},
+  ocelot:   {label:'Ocelot', group:'Animals', tex:['cat/ocelot'], tw:64, th:32, color:0xd8b060, parts:felineParts()},
+  frog:     {label:'Frog', group:'Animals', tex:['frog/temperate_frog'], tw:48, th:48, color:0xc77a3a, parts:[
+    {b:'Torso', p:[0,22,4], c:[[3,1,-3.5,-2,-8,7,3,9],[23,22,-3.5,-1,-8,7,0,9]]},
+    {b:'Head', p:[0,20,3], c:[[23,13,-3.5,-1,-7,7,0,9],[0,13,-3.5,-2,-7,7,3,9]], k:[
+      {p:[-2,-3,-4.5], c:[[0,0,-1.5,-1,-1.5,3,2,3]]},
+      {p:[2,-3,-4.5], c:[[0,5,-1.5,-1,-1.5,3,2,3]]}]},
+    {b:'Arm_L', p:[4,23,-2.5], c:[[0,32,-1,0,-1,2,3,3],[18,40,-4,3.01,-5,8,0,8]]},
+    {b:'Arm_R', p:[-4,23,-2.5], c:[[0,38,-1,0,-1,2,3,3],[2,40,-4,3.01,-5,8,0,8]]},
+    {b:'Leg_L', p:[3.5,21,4], c:[[14,25,-1,0,-2,3,3,4],[2,32,-2,3.01,-4,8,0,8]]},
+    {b:'Leg_R', p:[-3.5,21,4], c:[[0,25,-2,0,-2,3,3,4],[18,32,-6,3.01,-4,8,0,8]]}]},
+  bee:      {label:'Bee', group:'Animals', tex:['bee/bee'], tw:64, th:64, color:0xe8b030, parts:[
+    {b:'Torso', p:[0,19,0], c:[[0,0,-3.5,-4,-5,7,7,10],[26,7,0,-1,5,0,1,2]], k:[
+      {p:[0,-2,-5], c:[[2,0,1.5,-2,-3,1,2,3],[2,3,-2.5,-2,-3,1,2,3]]},
+      {p:[1.5,3,-2], c:[[26,1,-5,0,0,7,2,0]]}, {p:[1.5,3,0], c:[[26,3,-5,0,0,7,2,0]]}, {p:[1.5,3,2], c:[[26,5,-5,0,0,7,2,0]]}]},
+    {b:'Arm_R', p:[-1.5,15,-3], r:[0,-0.2618,0], c:[[0,18,-9,0,0,9,0,6]]},
+    {b:'Arm_L', p:[1.5,15,-3], r:[0,0.2618,0], c:[[0,18,0,0,0,9,0,6,0,true]]}]},
+  blaze:    {label:'Blaze', group:'Nether', tex:['blaze'], tw:64, th:32, color:0xe8a020, parts:blazeParts()},
+  ghast:    {label:'Ghast', group:'Nether', tex:['ghast/ghast'], tw:64, th:32, color:0xf0f0f0, scale:4.5, parts:ghastParts()},
+  hoglin:   {label:'Hoglin', group:'Nether', tex:['hoglin/hoglin'], tw:128, th:64, color:0xc08a6a, parts:hoglinParts()},
+  zoglin:   {label:'Zoglin', group:'Nether', tex:['hoglin/zoglin'], tw:128, th:64, color:0xc07a7a, parts:hoglinParts()},
+  squid:    {label:'Squid', group:'Water', tex:['squid/squid'], tw:64, th:32, color:0x2a3a5a, parts:squidParts()},
+  glow_squid:{label:'Glow Squid', group:'Water', tex:['squid/glow_squid'], tw:64, th:32, color:0x2a7a7a, parts:squidParts(), glow:true},
+  panda:    {label:'Panda', group:'Animals', tex:['panda/panda'], tw:64, th:64, color:0xf0f0f0, parts:[
+    {b:'Torso', p:[0,10,0], r:[R90,0,0], c:[[0,25,-9.5,-13,-6.5,19,26,13]]},
+    {b:'Head', p:[0,11.5,-17], c:[[0,6,-6.5,-5,-4,13,10,9],[45,16,-3.5,0,-6,7,5,2],[52,25,3.5,-8,-1,5,4,1],[52,25,-8.5,-8,-1,5,4,1]]},
+    ...legs4([40,0], [-3,0,-3,6,9,6], [5.5,15,9], [5.5,15,-9], {mirrorLeft:false})],
+    variants:{panda:{label:'Normal',tex:['panda/panda']}, lazy:{label:'Lazy',tex:['panda/lazy_panda']}, worried:{label:'Worried',tex:['panda/worried_panda']},
+      playful:{label:'Playful',tex:['panda/playful_panda']}, brown:{label:'Brown',tex:['panda/brown_panda']}, weak:{label:'Weak',tex:['panda/weak_panda']}, aggressive:{label:'Aggressive',tex:['panda/aggressive_panda']}}},
+  polar_bear:{label:'Polar Bear', group:'Animals', tex:['bear/polarbear'], tw:128, th:64, color:0xf4f4ee, parts:[
+    {b:'Torso', p:[-2,9,12], r:[R90,0,0], c:[[0,19,-5,-13,-7,14,14,11],[39,0,-4,-25,-7,12,12,10]]},
+    {b:'Head', p:[0,10,-16], c:[[0,0,-3.5,-3,-3,7,7,7],[0,44,-2.5,1,-6,5,3,3],[26,0,-4.5,-4,-1,2,2,1],[26,0,2.5,-4,-1,2,2,1,0,true]]},
+    {b:'Leg_R', p:[-4.5,14,6], c:[[50,22,-2,0,-2,4,10,8]]},
+    {b:'Leg_L', p:[4.5,14,6], c:[[50,22,-2,0,-2,4,10,8]]},
+    {b:'Arm_R', p:[-3.5,14,-8], c:[[50,40,-2,0,-2,4,10,6]]},
+    {b:'Arm_L', p:[3.5,14,-8], c:[[50,40,-2,0,-2,4,10,6]]}]}
+};
+function blazeParts(){
+  const P = [{b:'Head', p:[0,0,0], c:[[0,0,-4,-4,-4,8,8,8]]}];
+  const rings = [[9,-2,0],[7,2,Math.PI/4],[5,11,Math.PI/8]];
+  const limb = ['Arm_R','Arm_L','Leg_R','Leg_L'];
+  rings.forEach(([r,y,a0],ri)=>{ for(let i=0;i<4;i++){ const a=a0+i*R90;
+    P.push({b: ri===0 ? limb[i] : 'Torso', p:[Math.cos(a)*r, y, Math.sin(a)*r], c:[[0,16,-1,0,-1,2,8,2]]}); } });
+  // the Torso pivot sits at the head so rods orbit around the centre
+  P.unshift({b:'Torso', p:[0,0,0], c:[]});
+  return P;
+}
+function ghastParts(){
+  const P = [{b:'Torso', p:[0,3,0], c:[[0,0,-8,-8,-8,16,16,16]]}, {b:'Head', p:[0,3,0], c:[]}];
+  const len = [10,12,9,13,8,11,12,9,10], limb = {0:'Arm_R',2:'Arm_L',6:'Leg_R',8:'Leg_L'};
+  for(let i=0;i<9;i++){
+    const x = ((i%3 - (Math.floor(i/3)%2)*0.5 + 0.25)/2*2 - 1)*5, z = (Math.floor(i/3)/2*2 - 1)*5;
+    P.push({b: limb[i] || 'Torso', p:[x, 11, z], c:[[0,0,-1,0,-1,2,len[i],2]]});
+  }
+  return P;
+}
+function squidParts(){
+  const P = [{b:'Torso', p:[0,-1,0], c:[[0,0,-6,-8,-6,12,16,12]]}, {b:'Head', p:[0,-1,0], c:[]}];
+  const limb = {0:'Arm_R',2:'Leg_R',4:'Arm_L',6:'Leg_L'};
+  for(let i=0;i<8;i++){
+    const a = i*Math.PI*2/8;
+    P.push({b: limb[i] || 'Torso', p:[Math.cos(a)*5, 6, Math.sin(a)*5], r:[0, i*Math.PI*-2/8 + R90, 0], c:[[48,0,-1,0,-1,2,18,2]]});
+  }
+  return P;
+}
+function hoglinParts(){
+  return [
+    {b:'Torso', p:[0,7,0], c:[[1,1,-8,-7,-13,16,14,26]], k:[{p:[0,-14,-5], c:[[90,33,0,0,-9,0,10,19,0.001]]}]},
+    {b:'Head', p:[0,2,-12], r:[0.87266,0,0], c:[[61,1,-7,-3,-19,14,6,19]], k:[
+      {p:[-6,-2,-3], r:[0,0,-0.6981], c:[[1,1,-6,-1,-2,6,1,4]]},
+      {p:[6,-2,-3], r:[0,0,0.6981], c:[[1,6,0,-1,-2,6,1,4]]},
+      {p:[-7,2,-12], c:[[10,13,-1,-11,-1,2,11,2]]},
+      {p:[7,2,-12], c:[[1,13,-1,-11,-1,2,11,2]]}]},
+    {b:'Arm_R', p:[-4,10,-8.5], c:[[66,42,-3,0,-3,6,14,6]]},
+    {b:'Arm_L', p:[4,10,-8.5], c:[[41,42,-3,0,-3,6,14,6]]},
+    {b:'Leg_R', p:[-5,13,10], c:[[21,45,-2.5,0,-2.5,5,11,5]]},
+    {b:'Leg_L', p:[5,13,10], c:[[0,45,-2.5,0,-2.5,5,11,5]]}];
+}
+function cowParts(){
+  return [
+    {b:'Torso', p:[0,5,2], r:[R90,0,0], c:[[18,4,-6,-10,-7,12,18,10],[52,0,-2,2,-8,4,6,1]]},
+    {b:'Head', p:[0,4,-8], c:[[0,0,-4,-4,-6,8,8,6],[22,0,-5,-5,-4,1,3,1],[22,0,4,-5,-4,1,3,1]]},
+    ...legs4([0,16], [-2,0,-2,4,12,4], [4,12,7], [4,12,-6], {mirrorLeft:false})];
+}
+function felineParts(){
+  return [
+    {b:'Torso', p:[0,12,-10], r:[R90,0,0], c:[[20,0,-2,3,-8,4,16,6]]},
+    {b:'Torso', p:[0,15,8], r:[0.9,0,0], c:[[0,15,-0.5,0,0,1,8,1]]},
+    {b:'Torso', p:[0,20,14], r:[1.7,0,0], c:[[4,15,-0.5,0,0,1,8,1]]},
+    {b:'Head', p:[0,15,-9], c:[[0,0,-2.5,-2,-3,5,4,5],[0,24,-1.5,0,-4,3,2,2],[0,10,-2,-3,0,1,1,2],[6,10,1,-3,0,1,1,2]]},
+    {b:'Leg_R', p:[-1.1,18,5], c:[[8,13,-1,0,1,2,6,2]]},
+    {b:'Leg_L', p:[1.1,18,5], c:[[8,13,-1,0,1,2,6,2]]},
+    {b:'Arm_R', p:[-1.2,14.1,-5], c:[[40,0,-1,0,0,2,10,2]]},
+    {b:'Arm_L', p:[1.2,14.1,-5], c:[[40,0,-1,0,0,2,10,2]]}];
+}
+function spiderParts(){
+  const leg = (bone, side, z, zr, yr)=>({b:bone, p:[side*4,15,z], r:[0, yr, side*zr],
+    c:[side<0 ? [18,0,-15,-1,-1,16,2,2] : [18,0,-1,-1,-1,16,2,2]]});
+  const q = Math.PI/4, m = 0.58119464, e = Math.PI/8;
+  return [
+    {b:'Torso', p:[0,15,0], c:[[0,0,-3,-3,-3,6,6,6]]},
+    {b:'Torso', p:[0,15,9], c:[[0,12,-5,-4,-6,10,8,12]]},
+    {b:'Head', p:[0,15,-3], c:[[32,4,-4,-4,-8,8,8,8]]},
+    leg('Leg_R',-1, 2,q, q), leg('Leg_L',1, 2,q,-q),
+    leg('Shin_R',-1, 1,m, e), leg('Shin_L',1, 1,m,-e),
+    leg('ForeArm_R',-1, 0,m,-e), leg('ForeArm_L',1, 0,m, e),
+    leg('Arm_R',-1,-1,q,-q), leg('Arm_L',1,-1,q, q)];
+}
+// The legacy MOB_DEFS view used by menus and the build panel
+const MOB_DEFS = Object.fromEntries(Object.entries(MOB_MODELS).map(([k,m])=>[k, {label:m.label, color:m.color, scale:m.scale||1, group:m.group, variants:m.variants||null, humanoid:!!m.parts.find(p=>p.b==='ForeArm_R')}]));
+
+/* ---------- geometry ---------- */
+// Box with Minecraft box-UV mapping. Faces: top/bottom use vTB, sides use v.
+function mobBoxGeo(w,h,d,u,v,inf,tw,th,mirror,vTB){
+  const hx=w/2+inf, hy=h/2+inf, hz=d/2+inf;
+  const pos=[],nor=[],uv=[],idx=[];
+  const face=(c,n,r)=>{
+    const b=pos.length/3;
+    for(const p of c){ pos.push(p[0]*S,p[1]*S,p[2]*S); nor.push(n[0],n[1],n[2]); }
+    let [u0,v0,u1,v1] = r;
+    if(mirror) [u0,u1] = [u1,u0];
+    uv.push(u0/tw,v1/th, u1/tw,v1/th, u1/tw,v0/th, u0/tw,v0/th);
+    idx.push(b,b+1,b+2,b,b+2,b+3);
+  };
+  const t = vTB==null ? v : vTB;
+  const right=[u,v+d,u+d,v+d+h], left=[u+d+w,v+d,u+2*d+w,v+d+h];
+  face([[-hx,-hy, hz],[ hx,-hy, hz],[ hx, hy, hz],[-hx, hy, hz]],[0,0,1],[u+d,v+d,u+d+w,v+d+h]);
+  face([[ hx,-hy,-hz],[-hx,-hy,-hz],[-hx, hy,-hz],[ hx, hy,-hz]],[0,0,-1],[u+2*d+w,v+d,u+2*d+2*w,v+d+h]);
+  face([[-hx,-hy,-hz],[-hx,-hy, hz],[-hx, hy, hz],[-hx, hy,-hz]],[-1,0,0], mirror?left:right);
+  face([[ hx,-hy, hz],[ hx,-hy,-hz],[ hx, hy,-hz],[ hx, hy, hz]],[1,0,0], mirror?right:left);
+  face([[-hx, hy, hz],[ hx, hy, hz],[ hx, hy,-hz],[-hx, hy,-hz]],[0,1,0],[u+d,t,u+d+w,t+d]);
+  face([[-hx,-hy,-hz],[ hx,-hy,-hz],[ hx,-hy, hz],[-hx,-hy, hz]],[0,-1,0],[u+d+w,t,u+2*w+d,t+d]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);
+  return g;
+}
+// tex alternatives: 'path' or ['base','overlay',...] (layers drawn on top of each other)
+function mobTexList(def, variant){
+  return (variant && def.variants && def.variants[variant]) ? def.variants[variant].tex : def.tex;
+}
+function mobEntityBmp(p){ return TEX.byPath.get('textures/entity/'+p) || null; }
+function mobTextureFor(paths, tw, th){
+  if(typeof TEX==='undefined' || !TEX || !TEX.byPath) return null;
+  for(const p of paths||[]){
+    let b;
+    if(Array.isArray(p)){
+      const base = mobEntityBmp(p[0]); if(!base) continue;
+      const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
+      const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+      for(const lp of p){ const lb = mobEntityBmp(lp); if(lb) g.drawImage(lb, 0, 0, c.width, c.height); }
+      b = c;
+    }else b = mobEntityBmp(p);
+    if(!b) continue;
+    const tex = texFromBmp(b);
+    if(!tex) continue;
+    // A texture with a different aspect than the model expects (e.g. 64×64 instead of 64×32) keeps
+    // the model's pixel grid: scale V so model pixels still land on the right texels
+    const effH = b.height * tw / b.width;
+    if(Math.abs(effH-th)>0.5){ tex.repeat.set(1, th/effH); }
+    return tex;
+  }
+  return null;
+}
+function rigMaterial(map, color, glass){
+  const m = new THREE.MeshStandardMaterial({color: map ? 0xffffff : color, map: map||null, roughness:0.85, metalness:0.02,
+    alphaTest: glass ? 0 : 0.1, transparent: !!glass, opacity: glass ? (map?1:0.55) : 1, depthWrite: !glass, side: THREE.DoubleSide});
+  return m;
+}
+// Java model space -> app space: (x, 24-y, -z) for absolute pivots, (x, -y, -z) for offsets
+const jAbs = p=> new THREE.Vector3(p[0]*S, (24-p[1])*S, -p[2]*S);
+const jRel = p=> new THREE.Vector3(p[0]*S, -p[1]*S, -p[2]*S);
+function buildRigMob(type, colorOverride, variant){
+  const def = MOB_MODELS[type] || MOB_MODELS.zombie;
+  const color = colorOverride ?? def.color;
+  const tl = mobTexList(def, variant);
+  const mats = {
+    main: rigMaterial(mobTextureFor(tl, def.tw, def.th), color),
+    wool: def.wool ? rigMaterial(mobTextureFor(def.wool, def.tw, def.th), 0xf4f4f4) : null,
+    glass: rigMaterial(mobTextureFor(tl, def.tw, def.th), color, true)
+  };
+  if(def.glow){ mats.main.emissive = new THREE.Color(0xffffff); mats.main.emissiveMap = mats.main.map; mats.main.emissiveIntensity = 0.35; }
+  const root = new THREE.Group(); root.name = 'MobRoot';
+  const bones = {Root:root}, restPos = {};
+  // Bone pivots come from the first part that uses the bone
+  const pivotOf = {};
+  for(const p of def.parts) if(p.b && !pivotOf[p.b]) pivotOf[p.b] = p.p;
+  const torsoPivot = pivotOf.Torso || [0,12,0];
+  const parentOf = n=> n==='Torso' ? 'Root'
+    : (def.flat || !/^(ForeArm|Shin)_/.test(n)) ? 'Torso'
+    : (n.startsWith('ForeArm') ? 'Arm'+n.slice(7) : 'Leg'+n.slice(4));
+  const worldPivot = n=> n==='Root' ? new THREE.Vector3() : jAbs(pivotOf[n] || (n.startsWith('ForeArm') ? pivotOf['Arm'+n.slice(7)] : n.startsWith('Shin') ? pivotOf['Leg'+n.slice(4)] : null) || torsoPivot);
+  const ensureBone = n=>{
+    if(bones[n]) return bones[n];
+    const par = parentOf(n);
+    const pb = ensureBone(par);
+    const g = new THREE.Group(); g.name = n;
+    g.position.copy(worldPivot(n).sub(worldPivot(par)));
+    pb.add(g); bones[n] = g;
+    return g;
+  };
+  for(const n of BONES) if(n!=='Root') ensureBone(n);
+  const addPart = (parentObj, part, parentWorld)=>{
+    const g = new THREE.Group();
+    const pw = parentWorld ? parentWorld : null;
+    if(pw) g.position.copy(jRel(part.p));                 // child part: offset in the parent part's frame
+    else g.position.copy(jAbs(part.p).sub(worldPivot(part.b)));
+    if(part.r) g.rotation.set(part.r[0], -part.r[1], -part.r[2], 'ZYX');
+    for(const c of part.c||[]){
+      const [u,v,x,y,z,w,h,d,inf=0,mir=false,vtb,mk='main'] = c;
+      const mat = mats[mk] || mats.main;
+      const mesh = new THREE.Mesh(mobBoxGeo(w,h,d,u,v,inf,def.tw,def.th,mir,vtb), mat);
+      mesh.position.set((x+w/2)*S, -(y+h/2)*S, -(z+d/2)*S);
+      mesh.castShadow = mk!=='glass'; mesh.receiveShadow = true;
+      mesh.userData.matKey = mk;
+      if(mk==='glass') mesh.renderOrder = 2;
+      g.add(mesh);
+    }
+    for(const k of part.k||[]) addPart(g, k, true);
+    parentObj.add(g);
+  };
+  for(const part of def.parts) addPart(bones[part.b] || bones.Torso, part, null);
+  // Hand end of each arm for held items: the lowest point of the forearm (or the whole arm)
+  root.updateMatrixWorld(true);
+  const hand = {};
+  for(const side of ['R','L']){
+    const cand = [bones['ForeArm_'+side], bones['Arm_'+side]].filter(b=>b && b.children.some(c=>c.children.some(m=>m.isMesh)));
+    const hb = def.flat ? null : cand[0];
+    if(!hb) continue;
+    const bb = new THREE.Box3().setFromObject(hb), wp = hb.getWorldPosition(new THREE.Vector3());
+    hand[side] = {bone:hb.name, x:(bb.min.x+bb.max.x)/2 - wp.x, y:bb.min.y - wp.y, z:(bb.min.z+bb.max.z)/2 - wp.z};
+  }
+  root.scale.setScalar(def.scale || 1);
+  for(const n of BONES) restPos[n] = bones[n] ? bones[n].position.clone() : new THREE.Vector3();
+  return {root, bones, restPos, boneNames:BONES.slice(), mats, def, hand};
+}
+// Re-apply textures after a texture pack (re)loads
+function refreshMobTextures(){
+  for(const m of (typeof mobs!=='undefined' ? mobs : [])){
+    const def = MOB_MODELS[m.type]; if(!def || !m.mats) continue;
+    const set = (mat, paths, col)=>{
+      if(!mat) return;
+      const t = mobTextureFor(paths, def.tw, def.th);
+      if(t){ mat.map = t; mat.color.set(m.tint ?? 0xffffff); } else { mat.map = null; mat.color.set(col); }
+      mat.needsUpdate = true;
+    };
+    const tl = mobTexList(def, m.variant);
+    set(m.mats.main, tl, m.color ?? def.color);
+    set(m.mats.glass, tl, m.color ?? def.color);
+    if(def.glow){ m.mats.main.emissiveMap = m.mats.main.map; }
+    set(m.mats.wool, def.wool, 0xf4f4f4);
+  }
+}
+
+// Switch a placed mob to another texture variant (villager profession, cat breed, …)
+function setMobVariant(m, variant){
+  const def = MOB_MODELS[m.type]; if(!def || !def.variants) return;
+  m.variant = def.variants[variant] ? variant : null;
+  const v = m.variant && def.variants[m.variant];
+  m.label = def.label + (v ? ' ('+v.label+')' : '');
+  refreshMobTextures();
+  try{ refreshMobSelect(); }catch(_){}
+}
+
+// Small face thumbnail for menus: the front of the head cube, cut from the mob texture
+function mobFaceThumb(type, variant, size=40){
+  const def = MOB_MODELS[type], c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  const part = def.parts.find(p=>p.b==='Head' && p.c && p.c.length) || def.parts.find(p=>p.c && p.c.length);
+  const t = def && TEX && mobTextureFor(mobTexList(def, variant), def.tw, def.th);
+  if(!t || !part){ g.fillStyle = '#'+new THREE.Color(def?def.color:0x888888).getHexString(); g.fillRect(6,6,size-12,size-12); return c; }
+  const img = t.image, [u,v,,,,w,h,d] = part.c[0];
+  const sx = img.width/def.tw, sy = sx;           // texture pixels per model pixel
+  const k = Math.min((size-4)/w, (size-4)/h);
+  g.drawImage(img, (u+d)*sx, (v+d)*sy, w*sx, h*sy, (size-w*k)/2, (size-h*k)/2, w*k, h*k);
+  return c;
+}
 /* ============================ Minecraft particle effects ============================ */
 const particleGroup = new THREE.Group(); particleGroup.name = 'Particles'; scene.add(particleGroup);
 let particles = []; // {id,type,root,points,velocities,life,maxLife,label}
@@ -5891,6 +6153,7 @@ function rebuildTexturePackStack(){
   }
   TEX=TEXTURE_PACKS.length?{bmp,byPath,terrain,blocks,pbrByImage,nonBlock,count:bmp.size,name:TEXTURE_PACKS.map(x=>x.name).join(' + ')}:null;
   if(structSrc) rebuildStructure();
+  try{ refreshMobTextures(); }catch(_){}
 }
 function removeTexturePack(index){
   if(index<0||index>=TEXTURE_PACKS.length) return;
@@ -6375,6 +6638,7 @@ function bedTopTile(bmp){
 // Blocks with a distinct front (f) and optionally back (k) face. The front is turned
 // to the block's facing state (see facingCull in 13-structure.js). Java names first, then Bedrock.
 const FACED = {
+  bell:{s:['bell_body','bell_side','gold_block'], t:['bell_top','gold_block'], b:['bell_bottom','gold_block']},
   furnace:{f:['furnace_front','furnace_front_off'], s:['furnace_side'], t:['furnace_top'], b:['furnace_top']},
   blast_furnace:{f:['blast_furnace_front','blast_furnace_front_off'], s:['blast_furnace_side'], t:['blast_furnace_top'], b:['blast_furnace_top']},
   smoker:{f:['smoker_front','smoker_front_off'], s:['smoker_side'], t:['smoker_top'], b:['smoker_bottom']},
@@ -6617,6 +6881,7 @@ function doorFaces(name, upper){
 // atlas when present (Java and Bedrock share the 64×64 layout), otherwise draws one.
 const _entityTexCache = new Map();
 function entityTexture(kind, variant){
+  if(kind==='block') return (TEX && lookupTex(variant)) || procTex(variant,'s',0xc89a3a);
   const get = k=> TEX && (TEX.byPath.get(k) || TEX.bmp.get(k.split('/').pop()));
   if(TEX){
     if(kind==='chest'){
@@ -7021,6 +7286,9 @@ const MENUS = [
     {label:'Edit Player 2', fn:()=>selectPlayerActor(2), mark:()=>activeActor&&activeActor.kind==='player'&&activePlayer===2, enabled:()=>players.length>=2},
     {label:'Edit Player 3+', sub:()=>players.slice(2).map((p,i)=>({label:p.label||('Player '+(i+3)), fn:()=>selectPlayerActor(i+3), mark:()=>activePlayer===i+3}))},
     {sep:1},
+    {label:'Hold item… (right / left hand)', fn:()=>{ heldHand='R'; if(!buildMode) setBuildMode(true); buildUiTab='items'; fillBuildUI(); }},
+    {label:'Empty both hands', fn:()=>{ const a=activeHeldActor(); setHeldItem(a,'R',null); setHeldItem(a,'L',null); toast('Hands emptied'); }},
+    {sep:1},
     {label:'Add mob', sub:Object.keys(MOB_DEFS).map(t=>({label:MOB_DEFS[t].label, fn:()=>placeMobNearPlayer(t)}))},
     {label:'Edit mob', sub:()=>mobs.length?mobs.map(m=>({label:m.label+' ('+m.id+')', fn:()=>selectMob(m.id), mark:()=>activeActor&&activeActor.kind==='mob'&&activeActor.id===m.id})):[{label:'No mobs yet',enabled:()=>false}]},
     {label:'Remove selected mob (Del)', fn:()=>{ if(activeActor&&activeActor.kind==='mob') removeMob(activeActor.id); else toast('Select a mob first (Player menu → Edit mob)'); }, enabled:()=>mobs.length>0},
@@ -7307,6 +7575,7 @@ function loop(now){
     lastT = now;
   }
   if(typeof pathTick === 'function') pathTick();
+  if(typeof heldTick === 'function') try{ heldTick(); }catch(_){}
   // Particles always live
   if(typeof updateParticles === 'function') updateParticles(now);
   orbit.update();
@@ -8351,21 +8620,39 @@ function refreshProps(){
       r3.append(cv, b, b2);
     }else{
       const c = document.createElement('input'); c.type = 'color';
-      c.value = '#'+new THREE.Color(s.actor.color||0xffffff).getHexString();
+      c.value = '#'+new THREE.Color(s.actor.tint ?? (s.actor.mats && s.actor.mats.main && s.actor.mats.main.map ? 0xffffff : (s.actor.color||0xffffff))).getHexString();
       c.title = 'Tint colour';
-      c.oninput = ()=>{
-        s.actor.color = new THREE.Color(c.value).getHex();
-        s.actor.root.traverse(o=>{
-          if(!o.isMesh || !o.material || !o.material.color) return;
-          if(!o.userData.ownMat){ o.material = o.material.clone(); o.userData.ownMat = true; }
-          o.material.color.set(c.value);
-        });
-      };
+      // mobs share one material set per mob (m.mats): tint those, so texture reloads keep the tint
+      const tint = hex=>{ const M = s.actor.mats || {}; for(const k of ['main','glass','wool']) if(M[k] && M[k].map) M[k].color.set(hex); };
+      c.oninput = ()=>{ s.actor.tint = new THREE.Color(c.value).getHex(); tint(c.value); };
       const rs = document.createElement('button'); rs.type = 'button'; rs.textContent = 'Reset';
-      rs.onclick = ()=>{ s.actor.root.traverse(o=>{ if(o.isMesh && o.material && o.material.color) o.material.color.set(0xffffff); }); };
+      rs.onclick = ()=>{ s.actor.tint = null; tint(0xffffff); c.value = '#ffffff'; };
       r3.append(c, rs);
     }
     box.appendChild(r3);
+    // Mob variant (villager profession, cat breed, panda personality …)
+    const vdef = s.isMob && MOB_MODELS[s.actor.type];
+    if(vdef && vdef.variants){
+      const rv = document.createElement('div'); rv.className = 'pr-row';
+      const lv = document.createElement('label'); lv.textContent = 'Variant'; rv.appendChild(lv);
+      const sel = document.createElement('select');
+      sel.innerHTML = '<option value="">Default</option>' + Object.entries(vdef.variants).map(([k,v])=>'<option value="'+k+'">'+v.label+'</option>').join('');
+      sel.value = s.actor.variant || '';
+      sel.onchange = ()=>{ setMobVariant(s.actor, sel.value || null); refreshOutliner(); refreshProps(); };
+      rv.appendChild(sel); box.appendChild(rv);
+    }
+    // Hand slots
+    const rh = document.createElement('div'); rh.className = 'pr-row';
+    const lh = document.createElement('label'); lh.textContent = 'Hands'; rh.appendChild(lh);
+    for(const side of ['R','L']){
+      const hb = document.createElement('button'); hb.type = 'button';
+      const cur = s.actor.held && s.actor.held[side];
+      hb.textContent = (side==='R'?'R: ':'L: ')+heldLabel(cur);
+      hb.title = 'Choose what the '+(side==='R'?'right':'left')+' hand holds';
+      hb.onclick = ()=>{ heldHand = side; if(!buildMode) setBuildMode(true); buildUiTab = 'items'; fillBuildUI(); };
+      rh.appendChild(hb);
+    }
+    box.appendChild(rh);
     const r4 = document.createElement('div'); r4.className = 'pr-row';
     const path = activePath();
     const l4 = document.createElement('label'); l4.textContent = 'Animation'; r4.appendChild(l4);
@@ -8606,6 +8893,304 @@ setInterval(()=>{
     [...PATHS.values()].map(p=>p.points.length+(p.visible?'v':'h')).join(',')].join('|');
   if(sig!==_olSig){ _olSig = sig; refreshOutliner(); }
 }, 400);
+/* ============================ Held items ============================ */
+// Every actor (player or mob) has two hand slots, R and L. A slot holds an item id:
+//   'item:<name>'   an item sprite from textures/item, extruded into a 3D model like in Minecraft
+//   'block:<name>'  a mini block cube
+//   'shield'        the shield model
+// The model is parented to the hand bone (ForeArm_*), so it follows every pose and keyframe,
+// is drawn in renders / GIFs and is included in GLB export.
+
+const HELD_HANDHELD = /(sword|pickaxe|_axe|^axe|shovel|_hoe|^hoe)$|^(stick|blaze_rod|breeze_rod|bone|fishing_rod|carrot_on_a_stick|warped_fungus_on_a_stick|trident|mace|bamboo|debug_stick|spyglass|brush)$/;
+const HELD_SKIP = /_(\d\d)$|_pulling_\d$|_overlay$|^empty_armor_slot|_standby$|^crossbow_(arrow|firework)$|^broken_elytra$|^bundle_open|^light_\d\d$|_cast$|^compass_|^recovery_compass_|^clock_|^trident$|^shield$|_template$|_trim$|_pottery_sherd$/;
+const HELD_CATS = [
+  ['Weapons', n=>/sword$|^bow$|^crossbow$|^mace$|^shield$|arrow$|^trident$|^wind_charge$|^fire_charge$|^snowball$|^egg$|^ender_pearl$|^splash_potion$|^lingering_potion$/.test(n)],
+  ['Tools',   n=>/(pickaxe|axe|shovel|hoe)$|^shears$|^fishing_rod$|^flint_and_steel$|^brush$|^spyglass$|^compass$|^recovery_compass$|^clock$|_on_a_stick$|^lead$|^name_tag$|bucket$|^bundle$|^map$|^filled_map$|^writable_book$|^written_book$|^book$|^enchanted_book$|^saddle$|^goat_horn$/.test(n)],
+  ['Food',    n=>/^(apple|golden_apple|enchanted_golden_apple|bread|cookie|cake|pumpkin_pie|melon_slice|glistering_melon_slice|sweet_berries|glow_berries|chorus_fruit|popped_chorus_fruit|dried_kelp|honey_bottle|rotten_flesh|spider_eye|carrot|golden_carrot|potato|baked_potato|poisonous_potato|beetroot|beetroot_soup|mushroom_stew|rabbit_stew|suspicious_stew|beef|porkchop|chicken|mutton|rabbit|cod|salmon|tropical_fish|pufferfish|potion)$|^cooked_/.test(n)],
+  ['Armor',   n=>/(helmet|chestplate|leggings|boots)$|^elytra$|horse_armor$|^totem_of_undying$|^wolf_armor$/.test(n)],
+  ['Materials', n=>/ingot$|nugget$|^(diamond|emerald|coal|charcoal|lapis_lazuli|quartz|amethyst_shard|redstone|glowstone_dust|gunpowder|string|feather|leather|flint|stick|bone|bone_meal|blaze_rod|blaze_powder|breeze_rod|slime_ball|magma_cream|ghast_tear|nether_star|ender_eye|prismarine_shard|prismarine_crystals|nautilus_shell|heart_of_the_sea|echo_shard|netherite_scrap|raw_iron|raw_gold|raw_copper|clay_ball|brick|nether_brick|paper|sugar|wheat|wheat_seeds|honeycomb|ink_sac|glow_ink_sac|phantom_membrane|rabbit_hide|rabbit_foot|scute|armadillo_scute|turtle_scute|shulker_shell|disc_fragment_5|resin_brick|resin_clump)$/.test(n)],
+  ['Blocks',  null],
+  ['Other',   ()=>true]
+];
+let heldHand = 'R';                 // which hand the Items tab fills
+let heldCat = 'Weapons';
+const _heldTexCache = new Map();    // bitmap -> CanvasTexture
+
+/* ---------- catalog ---------- */
+function heldItemBitmaps(){
+  const out = new Map();
+  if(typeof TEX==='undefined' || !TEX || !TEX.byPath) return out;
+  for(const [k,b] of TEX.byPath){
+    const m = /^textures\/items?\/([a-z0-9_]+)$/.exec(k);
+    if(!m || out.has(m[1]) || !b || !b.width) continue;
+    if(HELD_SKIP.test(m[1])) continue;
+    out.set(m[1], b);
+  }
+  // compass / clock / trident only exist as frames or entity textures in many packs
+  for(const [name, alts] of [['compass',['compass_16','compass_00']],['clock',['clock_00']],['recovery_compass',['recovery_compass_16','recovery_compass_00']],['trident',['trident']]]){
+    if(out.has(name)) continue;
+    for(const a of alts){ const b = TEX.byPath.get('textures/item/'+a) || TEX.byPath.get('textures/items/'+a); if(b){ out.set(name,b); break; } }
+  }
+  return out;
+}
+function heldBlockNames(){
+  const pool = [];
+  for(const c of ['Nature','Wood','Building','Colored','Light']) for(const n of (BUILD_BLOCKS[c]||[])) pool.push(n);
+  return [...new Set(pool)].filter(n=>!/slab|stairs|fence|wall|door|pane|bars|carpet|button|plate|torch|rail|sign|lantern|candle|campfire|chain|rod|lichen|^snow$/.test(n));
+}
+function heldCategoryOf(name){
+  for(const [c,fn] of HELD_CATS) if(fn && fn(name)) return c;
+  return 'Other';
+}
+
+/* ---------- item meshes ---------- */
+function heldTex(bmp){
+  if(_heldTexCache.has(bmp)) return _heldTexCache.get(bmp);
+  const t = texFromBmp(bmp); _heldTexCache.set(bmp, t); return t;
+}
+// Extruded sprite: front + back quads with alpha cut-out and one side quad per pixel edge,
+// like Minecraft's generated item models. Size in model pixels across the whole sprite.
+function buildSpriteMesh(bmp, size){
+  const w = bmp.width, h = Math.min(bmp.height, bmp.width);   // animated strips: first frame
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+  const a = g.getImageData(0,0,w,h).data;
+  const solid = (x,y)=> x>=0 && y>=0 && x<w && y<h && a[(y*w+x)*4+3] >= 128;
+  const k = size*S / w, th = k*Math.max(1, w/16);              // one 16th of the sprite is the thickness
+  const pos=[], uv=[], nor=[], idx=[];
+  const vh = h/bmp.height;                                       // V range of the first frame
+  const quad = (p, n, t)=>{
+    const b = pos.length/3;
+    for(let i=0;i<4;i++){ pos.push(...p[i]); nor.push(...n); uv.push(...t[i]); }
+    idx.push(b,b+1,b+2, b,b+2,b+3);
+  };
+  const X = x=> x*k, Y = y=> -y*k, z0 = -th/2, z1 = th/2;
+  // front (+z) and back (-z)
+  quad([[X(0),Y(h),z1],[X(w),Y(h),z1],[X(w),Y(0),z1],[X(0),Y(0),z1]], [0,0,1], [[0,vh],[1,vh],[1,0],[0,0]]);
+  quad([[X(w),Y(h),z0],[X(0),Y(h),z0],[X(0),Y(0),z0],[X(w),Y(0),z0]], [0,0,-1], [[1,vh],[0,vh],[0,0],[1,0]]);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    if(!solid(x,y)) continue;
+    const u0 = (x+0.25)/w, u1 = (x+0.75)/w, v0 = (y+0.25)/bmp.height, v1 = (y+0.75)/bmp.height;
+    const T = [[u0,v1],[u1,v1],[u1,v0],[u0,v0]];
+    if(!solid(x-1,y)) quad([[X(x),Y(y+1),z0],[X(x),Y(y+1),z1],[X(x),Y(y),z1],[X(x),Y(y),z0]], [-1,0,0], T);
+    if(!solid(x+1,y)) quad([[X(x+1),Y(y+1),z1],[X(x+1),Y(y+1),z0],[X(x+1),Y(y),z0],[X(x+1),Y(y),z1]], [1,0,0], T);
+    if(!solid(x,y-1)) quad([[X(x),Y(y),z1],[X(x+1),Y(y),z1],[X(x+1),Y(y),z0],[X(x),Y(y),z0]], [0,1,0], T);
+    if(!solid(x,y+1)) quad([[X(x),Y(y+1),z0],[X(x+1),Y(y+1),z0],[X(x+1),Y(y+1),z1],[X(x),Y(y+1),z1]], [0,-1,0], T);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor,3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
+  geo.setIndex(idx);
+  const mat = new THREE.MeshStandardMaterial({map:heldTex(bmp), alphaTest:0.5, side:THREE.DoubleSide, roughness:0.75, metalness:0.05});
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return {mesh, k, w, h};
+}
+function buildHeldBlockMesh(name){
+  const F = resolveFaces(name);
+  const mk = f=>{
+    const e = F[f] || F.s || F.t;
+    if(!e || !e.bmp) return new THREE.MeshStandardMaterial({color:0x9a7a5a});
+    const m = new THREE.MeshStandardMaterial({map:heldTex(e.bmp), roughness:0.85, alphaTest:0.1});
+    if(e.tint!=null) m.color.set(e.tint);
+    return m;
+  };
+  const side = mk('s');
+  const mats = [side, side, mk('t'), mk('b'), F.f ? mk('f') : side, F.k ? mk('k') : side];
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(6*S,6*S,6*S), mats);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+function buildShieldMesh(){
+  const bmp = TEX && (TEX.byPath.get('textures/entity/shield_base_nopattern') || TEX.byPath.get('textures/entity/shield/shield_base_nopattern') || TEX.byPath.get('textures/entity/shield_base'));
+  const map = bmp ? texFromBmp(bmp) : null;
+  const mat = new THREE.MeshStandardMaterial({color: map?0xffffff:0x8a6a3a, map, roughness:0.8, alphaTest:0.1, side:THREE.DoubleSide});
+  const g = new THREE.Group();
+  const plate = new THREE.Mesh(mobBoxGeo(12,22,1,0,0,0,64,64,false), mat);
+  const handle = new THREE.Mesh(mobBoxGeo(2,6,6,26,0,0,64,64,false), mat);
+  plate.position.set(0,0,3.5*S); handle.position.set(0,0,0);
+  for(const m of [plate,handle]){ m.castShadow = true; m.receiveShadow = true; g.add(m); }
+  return g;
+}
+// The full held object for an item id, in hand-bone space (arm hanging down = -y, forward = +z)
+function buildHeldObject(id, side){
+  const g = new THREE.Group(); g.name = 'Held_'+side; g.userData.heldId = id; g.userData.isHeld = true;
+  const mirror = side==='L';
+  if(id==='shield'){
+    const s = buildShieldMesh();
+    s.position.set(mirror?-1*S:1*S, 1*S, 2*S);
+    g.add(s);
+  }else if(id.startsWith('block:')){
+    const m = buildHeldBlockMesh(id.slice(6));
+    m.position.set(0, -2*S, 3*S); m.rotation.set(0.3, Math.PI/4, 0);
+    g.add(m);
+  }else{
+    const name = id.replace(/^item:/,'');
+    const bmp = heldItemBitmaps().get(name);
+    if(!bmp) return null;
+    const {mesh, k, w, h} = buildSpriteMesh(bmp, 10);
+    const tool = HELD_HANDHELD.test(name);
+    // grip pixel (sprite coords, y down) is moved to the origin
+    const gx = tool ? w*2.5/16 : w/2, gy = tool ? h*13.5/16 : h*13/16;
+    mesh.position.set(-gx*k, gy*k, 0);
+    const pivot = new THREE.Group(); pivot.add(mesh);
+    // Orient the sprite plane sideways (normal ±x), tools tilted so the blade points forward-up
+    const a = tool ? 15*D2R : 0;
+    const up = tool ? new THREE.Vector3(0, Math.sin(a+Math.PI/4), Math.cos(a+Math.PI/4)) : new THREE.Vector3(0,0,1);
+    const xs = tool ? new THREE.Vector3(0, Math.sin(a-Math.PI/4), Math.cos(a-Math.PI/4)) : new THREE.Vector3(0,-1,0);
+    const nz = new THREE.Vector3().crossVectors(xs, up);
+    pivot.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xs, up, nz));
+    g.add(pivot);
+  }
+  if(mirror) g.scale.x = -1;
+  return g;
+}
+
+/* ---------- slots on actors ---------- */
+// Resolve an actor object {held, bones, hand} for the player index or mob
+function heldActorList(){
+  const list = [];
+  for(let i=0;i<(players||[]).length;i++) list.push({kind:'player', obj:players[i], i});
+  for(const m of (mobs||[])) list.push({kind:'mob', obj:m});
+  return list;
+}
+function activeHeldActor(){
+  if(activeActor && activeActor.kind==='mob') return getMob(activeActor.id) || null;
+  return getPlayer(activePlayer) || players[0] || null;
+}
+function actorBones(a){
+  if(!a) return null;
+  // the active player's live bones may be newer than the stored ones (model rebuilds)
+  if(players.includes(a) && players.indexOf(a)+1===activePlayer && !(activeActor && activeActor.kind==='mob') && typeof bones!=='undefined') return bones;
+  return a.bones;
+}
+function handInfo(a, side){
+  const hb = a.hand && a.hand[side];
+  if(hb) return hb;
+  return {bone:'ForeArm_'+side, x:0, y:-6*S, z:0};
+}
+function setHeldItem(a, side, id){
+  if(!a) return;
+  a.held = a.held || {R:null, L:null};
+  a.held[side] = id || null;
+  attachHeld(a, side);
+}
+function attachHeld(a, side){
+  a._heldObj = a._heldObj || {};
+  const old = a._heldObj[side];
+  if(old){ if(old.parent) old.parent.remove(old); disposeGroup(old); a._heldObj[side] = null; }
+  const id = a.held && a.held[side];
+  if(!id) return;
+  const B = actorBones(a); if(!B) return;
+  const h = handInfo(a, side);
+  const bone = B[h.bone] || B['ForeArm_'+side] || B['Arm_'+side];
+  if(!bone) return;
+  const obj = buildHeldObject(id, side);
+  if(!obj) return;
+  obj.position.set(h.x, h.y + 1*S, h.z);
+  bone.add(obj);
+  a._heldObj[side] = obj;
+}
+function refreshAllHeld(){
+  for(const {obj} of heldActorList()) for(const s of ['R','L']) if(obj.held && obj.held[s]) attachHeld(obj, s);
+}
+// Keeps held items attached when a model is rebuilt (skin / slim change, texture pack swap)
+function heldTick(){
+  for(const {obj} of heldActorList()){
+    if(!obj.held) continue;
+    for(const s of ['R','L']){
+      if(!obj.held[s]) continue;
+      const o = obj._heldObj && obj._heldObj[s];
+      const B = actorBones(obj); if(!B) continue;
+      const h = handInfo(obj, s), bone = B[h.bone] || B['ForeArm_'+s];
+      if(!o || o.parent !== bone) attachHeld(obj, s);
+    }
+  }
+}
+function heldLabel(id){
+  if(!id) return 'Empty';
+  if(id==='shield') return 'Shield';
+  return id.replace(/^(item|block):/,'').replace(/_/g,' ');
+}
+function serializeHeld(a){ return a && a.held && (a.held.R || a.held.L) ? {R:a.held.R||null, L:a.held.L||null} : undefined; }
+function applyHeld(a, data){
+  if(!a || !data) return;
+  a.held = {R:data.R||null, L:data.L||null};
+  for(const s of ['R','L']) attachHeld(a, s);
+}
+
+/* ---------- Items tab in the build panel ---------- */
+function fillHeldItemsUI(list, cats, search){
+  const q = ((search&&search.value)||'').trim().toLowerCase();
+  const actor = activeHeldActor();
+  // header: hand switch + current slots
+  const head = document.createElement('div'); head.className = 'held-head';
+  const who = actor ? (actor.label || (activeActor && activeActor.kind==='mob' ? 'Mob' : 'Player '+activePlayer)) : 'No actor';
+  head.innerHTML = '<span class="held-who">'+who.replace(/</g,'&lt;')+'</span>';
+  for(const s of ['R','L']){
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = 'held-hand'+(heldHand===s?' on':'');
+    const cur = actor && actor.held ? actor.held[s] : null;
+    b.innerHTML = '<b>'+(s==='R'?'Right':'Left')+' hand</b><small>'+heldLabel(cur)+'</small>';
+    b.title = 'Fill the '+(s==='R'?'right':'left')+' hand';
+    b.onclick = ()=>{ heldHand = s; fillBuildUI(); };
+    head.appendChild(b);
+  }
+  const clr = document.createElement('button'); clr.type = 'button'; clr.className = 'held-clear'; clr.textContent = 'Empty hand';
+  clr.onclick = ()=>{ setHeldItem(activeHeldActor(), heldHand, null); fillBuildUI(); toast('Hand emptied'); };
+  head.appendChild(clr);
+  list.appendChild(head);
+  // categories
+  cats.style.display = '';
+  for(const [c] of HELD_CATS){
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = c;
+    b.className = (c===heldCat && !q) ? 'on' : '';
+    b.onclick = ()=>{ heldCat = c; if(search) search.value=''; fillBuildUI(); };
+    cats.appendChild(b);
+  }
+  const items = heldItemBitmaps();
+  const entries = [];
+  if(!q && heldCat==='Blocks' || q){
+    for(const n of heldBlockNames()) if(!q || n.replace(/_/g,' ').includes(q)) entries.push({id:'block:'+n, name:n, block:true});
+  }
+  if(!q && heldCat==='Weapons' || q && 'shield'.includes(q)) entries.unshift({id:'shield', name:'shield', shield:true});
+  for(const [n,b] of items){
+    if(q){ if(!n.replace(/_/g,' ').includes(q)) continue; }
+    else if(heldCat==='Blocks' || heldCategoryOf(n)!==heldCat) continue;
+    entries.push({id:'item:'+n, name:n, bmp:b});
+  }
+  const cur = actor && actor.held ? actor.held[heldHand] : null;
+  for(const e of entries.slice(0, 600)){
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = e.id===cur ? 'on' : '';
+    b.dataset.blockName = e.name.replace(/_/g,' ');
+    b.title = 'Hold '+e.name.replace(/_/g,' ');
+    const cv = document.createElement('canvas'); cv.width = cv.height = 32; cv.setAttribute('aria-hidden','true');
+    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+    try{
+      if(e.bmp){ const s = Math.min(e.bmp.width, e.bmp.height); g.drawImage(e.bmp, 0, 0, s, s, 0, 0, 32, 32); }
+      else if(e.block) g.drawImage(drawBlockPreview(e.name), 0, 0, 32, 32);
+      else if(e.shield){ g.fillStyle = '#8a6a3a'; g.fillRect(8,4,16,24); g.fillStyle = '#6a6a6a'; g.fillRect(8,4,16,3); g.fillRect(8,25,16,3); }
+    }catch(_){}
+    b.appendChild(cv);
+    b.onclick = ()=>{
+      const a = activeHeldActor();
+      if(!a){ toast('Select a player or mob first'); return; }
+      setHeldItem(a, heldHand, e.id);
+      toast((a.label||'Actor')+' holds '+heldLabel(e.id)+' ('+(heldHand==='R'?'right':'left')+' hand)');
+      fillBuildUI();
+    };
+    list.appendChild(b);
+  }
+  if(!entries.length){
+    const empty = document.createElement('div');
+    empty.style.cssText = 'grid-column:1/-1;padding:12px;color:#ddd;font-size:12px';
+    empty.textContent = items.size ? 'Nothing matches.' : 'Item textures load with the texture pack…';
+    list.appendChild(empty);
+  }
+  if($('bpSelected')) $('bpSelected').textContent = 'Click an item to put it in the '+(heldHand==='R'?'right':'left')+' hand';
+}
 /* ============================ Skin browser (1000+ skins via mc-heads) ============================ */
 const SKIN_PAGE = 60;
 let skinPage = 0;
